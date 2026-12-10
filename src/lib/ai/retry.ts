@@ -14,6 +14,44 @@ export class AIUnavailableError extends Error {
   }
 }
 
+/**
+ * Thrown when every model has used up its daily quota: nothing will work until
+ * the quota resets, so there is no point in retrying.
+ */
+export class AIQuotaError extends AIUnavailableError {
+  constructor(cause: unknown) {
+    super(cause);
+    this.name = "AIQuotaError";
+  }
+}
+
+/** True when the daily quota is used up (directly, or as the cause of another error). */
+export function isAIQuotaError(err: unknown): boolean {
+  return err instanceof AIQuotaError || (err instanceof Error && err.cause instanceof AIQuotaError);
+}
+
+/**
+ * A "requests per day" quota error. Google names the quota, e.g.
+ * "GenerateRequestsPerDayPerProjectPerModel-FreeTier", and may ask for a long wait.
+ */
+function isDailyQuotaError(err: unknown): boolean {
+  return /PerDay/i.test(errorText(err)) || requestedWaitMs(err) > 10 * 60_000;
+}
+
+/** Daily quotas reset at midnight Pacific time. */
+function nextQuotaReset(now = new Date()): number {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/Los_Angeles",
+    hourCycle: "h23",
+    hour: "numeric",
+    minute: "numeric",
+    second: "numeric",
+  }).formatToParts(now);
+  const get = (type: string) => Number(parts.find((p) => p.type === type)?.value ?? 0);
+  const secondsIntoDay = get("hour") * 3600 + get("minute") * 60 + get("second");
+  return now.getTime() + (24 * 3600 - secondsIntoDay) * 1000;
+}
+
 /** True for overloads, rate limits and network blips: errors worth retrying. */
 export function isTransientError(err: unknown): boolean {
   if (err instanceof AIUnavailableError) return false; // already retried everything
@@ -43,6 +81,9 @@ export const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(r
  */
 const COOLDOWN_MS = 60_000;
 const coolingUntil = new Map<string, number>();
+
+/** Models whose daily quota is used up, and when it resets. They are not tried until then. */
+const outOfQuotaUntil = new Map<string, number>();
 
 function markFailed(model: string) {
   coolingUntil.set(model, Date.now() + COOLDOWN_MS);
@@ -83,7 +124,8 @@ export type FallbackOptions = {
  * Runs `call` with the first model; on a temporary error (or no response in
  * time) retries it after a short backoff, then tries each other model once.
  * A model that doesn't exist (404) is skipped. Other errors are thrown at once.
- * Throws AIUnavailableError if every attempt failed with temporary errors.
+ * Throws AIUnavailableError if every attempt failed with temporary errors,
+ * or AIQuotaError if every model is out of daily quota.
  *
  * `call` must pass `signal` to the request so a slow attempt can be cancelled.
  */
@@ -96,8 +138,13 @@ export async function withFallback<T>(
   const deadline = Date.now() + budgetMs;
   let lastError: unknown;
   let busy = false;
+  let outOfQuota = false; // some model's daily quota ran out during this call
+  let otherFailure = false; // some model failed for another reason (it may work again soon)
 
-  const ordered = orderByHealth(models);
+  const available = models.filter((m) => (outOfQuotaUntil.get(m) ?? 0) <= Date.now());
+  if (available.length === 0) throw new AIQuotaError(`${task}: every model is out of daily quota`);
+
+  const ordered = orderByHealth(available);
   models: for (const model of ordered) {
     const attempts = model === ordered[0] ? attemptsPerModel : 1;
     for (let attempt = 1; attempt <= attempts; attempt++) {
@@ -124,6 +171,13 @@ export async function withFallback<T>(
         }
         if (!isTransientError(err)) throw err;
         busy = true;
+        if (isDailyQuotaError(err)) {
+          console.warn(`[ai] ${task}: ${model} is out of daily quota, skipping it until the quota resets`);
+          outOfQuotaUntil.set(model, nextQuotaReset());
+          outOfQuota = true;
+          continue models;
+        }
+        otherFailure = true;
         const wait = requestedWaitMs(err);
         if (wait > COOLDOWN_MS) {
           // e.g. a daily free-tier quota is used up: retrying this model now is pointless.
@@ -138,6 +192,7 @@ export async function withFallback<T>(
     }
     markFailed(model);
   }
+  if (outOfQuota && !otherFailure) throw new AIQuotaError(lastError);
   throw busy || !lastError ? new AIUnavailableError(lastError) : lastError;
 }
 

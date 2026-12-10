@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { AskButton, ChatWidget } from "@/components/landing/chat-widget";
-import { COMPANY } from "@/lib/company";
+import { COMPANY, LANDING_EXAMPLE_QUESTIONS, planQuestion } from "@/lib/company";
 
 /*
  * The landing page of the fictional demo company. Every fact on it comes from
@@ -68,13 +68,6 @@ const FEATURES = [
   { title: "No renewal surprises", text: "You renew at the price you signed up with. No introductory prices." },
 ];
 
-const EXAMPLE_QUESTIONS = [
-  "Can I get a refund after 20 days?",
-  "Is a domain included with the Business plan?",
-  "How do I connect a domain I bought somewhere else?",
-  "Can I run a Python app?",
-];
-
 const primaryButton =
   "rounded-xl bg-zinc-900 px-5 py-3 font-medium text-white hover:bg-zinc-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-zinc-900";
 const secondaryButton =
@@ -126,7 +119,7 @@ export default function Home() {
               Our assistant answers instantly from our policies and guides, and shows where each answer comes from.
             </p>
             <ul className="mt-4 space-y-2">
-              {EXAMPLE_QUESTIONS.map((q) => (
+              {LANDING_EXAMPLE_QUESTIONS.map((q) => (
                 <li key={q}>
                   <AskButton
                     question={q}
@@ -189,7 +182,7 @@ export default function Home() {
                   ))}
                 </ul>
                 <AskButton
-                  question={`What's included in the ${plan.name} plan?`}
+                  question={planQuestion(plan.name)}
                   className={`mt-8 ${plan.popular ? primaryButton : secondaryButton}`}
                 >
                   Ask about {plan.name}

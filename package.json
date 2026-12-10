@@ -12,7 +12,7 @@
     "seed": "tsx --conditions=react-server scripts/seed.ts",
     "eval:retrieval": "tsx --conditions=react-server scripts/eval-retrieval.ts",
     "eval:chat": "tsx --conditions=react-server scripts/eval-chat.ts",
-    "test": "tsx --test src/lib/citations.test.ts src/lib/chat-request.test.ts src/lib/small-talk.test.ts src/lib/sources.test.ts src/lib/ingest/chunk.test.ts"
+    "test": "tsx --test src/lib/citations.test.ts src/lib/ai/retry.test.ts src/lib/chat-request.test.ts src/lib/small-talk.test.ts src/lib/sources.test.ts src/lib/ingest/chunk.test.ts"
   },
   "dependencies": {
     "@google/genai": "^3.8.0",

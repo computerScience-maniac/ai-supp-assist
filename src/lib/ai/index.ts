@@ -4,7 +4,7 @@ import type { AIProvider } from "./types";
 
 export type { AIProvider, ChatMessage, EmbeddingPurpose } from "./types";
 export { EMBEDDING_DIMENSIONS } from "./types";
-export { AIUnavailableError, backoffDelay, isAIBusyError, isTransientError, sleep } from "./retry";
+export { AIQuotaError, AIUnavailableError, backoffDelay, isAIBusyError, isAIQuotaError, isTransientError, sleep } from "./retry";
 
 let provider: AIProvider | undefined;
 

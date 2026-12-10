@@ -1,6 +1,7 @@
 import "server-only";
 import { AIUnavailableError, backoffDelay, getAI, isTransientError, sleep, type ChatMessage } from "@/lib/ai";
 import type { ChatEvent, ChatSource } from "@/lib/chat-events";
+import { cacheKey, getCachedAnswer, replay, saveWhenComplete } from "@/lib/answer-cache";
 import { CitationRenumberer } from "@/lib/citations";
 import { CANNED_REPLIES, COMPANY, FALLBACK_ANSWER } from "@/lib/company";
 import { planQuery, type QueryPlan } from "@/lib/query-planner";
@@ -10,6 +11,8 @@ import { detectSmallTalk } from "@/lib/small-talk";
 /**
  * Answers the latest customer message using only the knowledge base.
  *
+ *  0. With `useCache`: one of the site's example questions whose answer is
+ *     stored? Replay it, with no AI call.
  *  1. Plan: classify the message and turn it into clean search queries.
  *     Common small talk ("hi", "thanks", "bye") is recognized without an AI call.
  *  2. Not a question (greeting, goodbye, off-topic, ...): reply with a fixed message.
@@ -19,7 +22,27 @@ import { detectSmallTalk } from "@/lib/small-talk";
  * Planning and searching happen before this resolves, so their errors can be
  * reported as a normal error response; errors while streaming come through `events`.
  */
-export async function answer(messages: ChatMessage[], options: SearchOptions = {}) {
+export async function answer(messages: ChatMessage[], options: AnswerOptions = {}) {
+  const latest = messages[messages.length - 1].content;
+  const key = options.useCache ? cacheKey(latest) : null;
+  if (key) {
+    const cached = await getCachedAnswer(key);
+    if (cached) {
+      const plan: QueryPlan = { kind: "question", frustrated: false, revisitsEarlier: false, queries: [latest] };
+      return { plan, events: replay(cached) };
+    }
+  }
+
+  const result = await answerWithAI(messages, options);
+  return key ? { ...result, events: saveWhenComplete(key, result.events) } : result;
+}
+
+export type AnswerOptions = SearchOptions & {
+  /** Use and fill the stored answers to the site's example questions (the live chat does; evals don't). */
+  useCache?: boolean;
+};
+
+async function answerWithAI(messages: ChatMessage[], options: SearchOptions) {
   const smallTalk = detectSmallTalk(messages);
   const plan: QueryPlan = smallTalk
     ? { kind: smallTalk, frustrated: false, revisitsEarlier: false, queries: [] }

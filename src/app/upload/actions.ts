@@ -1,6 +1,7 @@
 "use server";
 
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
+import { checkRateLimit, LOGIN_LIMITS, rateLimitMessage, visitorId } from "@/lib/rate-limit";
 import {
   accessToken,
   isCorrectPassword,
@@ -11,6 +12,10 @@ import {
 export type LoginState = { error?: string };
 
 export async function login(_prev: LoginState, formData: FormData): Promise<LoginState> {
+  // A few attempts per visitor every 15 minutes, so the password can't be guessed by brute force.
+  const limit = await checkRateLimit(visitorId(await headers()), LOGIN_LIMITS);
+  if (!limit.ok) return { error: rateLimitMessage(limit) };
+
   const password = String(formData.get("password") ?? "");
 
   if (!isCorrectPassword(password)) {

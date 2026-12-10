@@ -75,3 +75,73 @@ revoke execute on function public.match_chunks(extensions.vector, integer, doubl
   from public, anon, authenticated;
 grant execute on function public.match_chunks(extensions.vector, integer, double precision)
   to service_role;
+
+-- ---------------------------------------------------------------------------
+-- 6. Answer cache: stored answers to the example questions shown on the site,
+--    so the buttons visitors click most cost no AI quota and work even when
+--    the daily quota is used up.
+create table if not exists public.answer_cache (
+  question   text primary key,              -- the question, normalized (lowercase, single spaces)
+  events     jsonb not null,                -- the streamed answer: text and sources
+  created_at timestamptz not null default now()
+);
+
+alter table public.answer_cache enable row level security;
+
+-- Any change to the documents makes every stored answer outdated: clear them all.
+create or replace function public.clear_answer_cache()
+returns trigger
+language plpgsql
+set search_path = public
+as $$
+begin
+  delete from answer_cache where true;
+  return null;
+end;
+$$;
+
+drop trigger if exists documents_clear_answer_cache on public.documents;
+create trigger documents_clear_answer_cache
+  after insert or update or delete on public.documents
+  for each statement execute function public.clear_answer_cache();
+
+-- 7. Rate limiting: counts requests per visitor in fixed time windows.
+--    Visitors are identified by a hash of their IP address, never the address itself.
+create table if not exists public.rate_limits (
+  key          text not null,               -- e.g. "chat:minute:<hash>"
+  window_start timestamptz not null,
+  count        integer not null default 0,
+  primary key (key, window_start)
+);
+
+alter table public.rate_limits enable row level security;
+
+-- Adds one request to the visitor's current window and returns the new count.
+-- One atomic statement, so simultaneous requests are all counted.
+create or replace function public.hit_rate_limit(p_key text, p_window_seconds integer)
+returns integer
+language plpgsql
+set search_path = public
+as $$
+declare
+  current_window timestamptz :=
+    to_timestamp(floor(extract(epoch from now()) / p_window_seconds) * p_window_seconds);
+  new_count integer;
+begin
+  insert into rate_limits (key, window_start, count)
+  values (p_key, current_window, 1)
+  on conflict (key, window_start) do update set count = rate_limits.count + 1
+  returning count into new_count;
+
+  -- Now and then, forget windows older than two days.
+  if random() < 0.01 then
+    delete from rate_limits where window_start < now() - interval '2 days';
+  end if;
+
+  return new_count;
+end;
+$$;
+
+revoke execute on function public.hit_rate_limit(text, integer) from public, anon, authenticated;
+grant execute on function public.hit_rate_limit(text, integer) to service_role;
+revoke execute on function public.clear_answer_cache() from public, anon, authenticated;

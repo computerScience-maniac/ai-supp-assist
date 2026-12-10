@@ -16,6 +16,32 @@ export const CHAT_SUGGESTIONS = [
   "Do you offer phone support?",
 ];
 
+/** Example questions on the landing page. */
+export const LANDING_EXAMPLE_QUESTIONS = [
+  "Can I get a refund after 20 days?",
+  "Is a domain included with the Business plan?",
+  "How do I connect a domain I bought somewhere else?",
+  "Can I run a Python app?",
+];
+
+export const PLAN_NAMES = ["Starter", "Business", "Pro"] as const;
+
+/** The question asked by a plan's "Ask about ..." button. */
+export function planQuestion(plan: string): string {
+  return `What's included in the ${plan} plan?`;
+}
+
+/**
+ * Questions offered as buttons. Their answers are stored after the first time
+ * (see lib/answer-cache.ts), so they are instant, cost no AI quota, and still
+ * work when the daily quota is used up.
+ */
+export const CACHED_QUESTIONS = [
+  ...CHAT_SUGGESTIONS,
+  ...LANDING_EXAMPLE_QUESTIONS,
+  ...PLAN_NAMES.map(planQuestion),
+];
+
 /** What the assistant can help with, used when redirecting the customer. */
 const TOPICS = "plans and pricing, billing and refunds, domains, email, backups, and setting up your website";
 

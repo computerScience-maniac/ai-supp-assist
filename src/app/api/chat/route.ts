@@ -1,7 +1,8 @@
-import { isAIBusyError } from "@/lib/ai";
+import { isAIBusyError, isAIQuotaError } from "@/lib/ai";
 import { answer } from "@/lib/chat";
-import { BUSY_MESSAGE, type ChatEvent } from "@/lib/chat-events";
+import { BUSY_MESSAGE, QUOTA_MESSAGE, type ChatEvent } from "@/lib/chat-events";
 import { parseChatRequest } from "@/lib/chat-request";
+import { CHAT_LIMITS, checkRateLimit, rateLimitMessage, visitorId } from "@/lib/rate-limit";
 
 // Leaves room for retries and model fallbacks when the AI service is busy.
 export const maxDuration = 60;
@@ -19,9 +20,17 @@ export async function POST(request: Request) {
     return Response.json({ error: parsed.error }, { status: 400 });
   }
 
+  const limit = await checkRateLimit(visitorId(request.headers), CHAT_LIMITS);
+  if (!limit.ok) {
+    return Response.json(
+      { error: rateLimitMessage(limit) },
+      { status: 429, headers: { "Retry-After": String(limit.retryAfterSeconds) } },
+    );
+  }
+
   let events: AsyncIterable<ChatEvent>;
   try {
-    ({ events } = await answer(parsed.messages));
+    ({ events } = await answer(parsed.messages, { useCache: true }));
   } catch (err) {
     console.error("Chat failed before streaming:", err);
     return Response.json({ error: friendlyError(err) }, { status: isAIBusyError(err) ? 503 : 502 });
@@ -56,5 +65,6 @@ export async function POST(request: Request) {
 }
 
 function friendlyError(err: unknown): string {
+  if (isAIQuotaError(err)) return QUOTA_MESSAGE;
   return isAIBusyError(err) ? BUSY_MESSAGE : "Sorry, something went wrong. Please try again.";
 }

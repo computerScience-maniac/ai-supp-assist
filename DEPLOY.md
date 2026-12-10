@@ -1,0 +1,76 @@
+# Deploying to Vercel
+
+The live demo runs on Vercel (the Next.js app) and Supabase (database and search).
+This takes about 15 minutes. You need accounts on GitHub, Vercel and Supabase, and
+the four values from your `.env.local`.
+
+## 1. Update the database (Supabase)
+
+`supabase/schema.sql` now also creates the answer cache and the rate-limit counter.
+It is safe to run again on the database you already use.
+
+1. Open your project on [supabase.com](https://supabase.com/dashboard) → **SQL Editor** → **New query**.
+2. Paste the whole content of `supabase/schema.sql` and click **Run**. It should say "Success. No rows returned".
+3. Check: **Table Editor** now lists `answer_cache` and `rate_limits` (both empty) next to `documents` and `chunks`.
+
+## 2. Put the code on GitHub
+
+1. On [github.com/new](https://github.com/new), create a repository, e.g. `ai-support-assistant`.
+   Public if you want clients to read the code. Do **not** add a README, .gitignore or license (the repo has them).
+2. In the project folder, run the two commands GitHub shows under "…or push an existing repository":
+   ```
+   git remote add origin https://github.com/<your-username>/ai-support-assistant.git
+   git push -u origin main
+   ```
+3. Check on GitHub that **no** `.env.local` file is in the repository (only `.env.example`).
+   `.gitignore` excludes it, but it is worth a look: it holds your secret keys.
+
+## 3. Create the Vercel project
+
+1. On [vercel.com](https://vercel.com), sign in with GitHub, then **Add New… → Project**.
+2. Find the repository in the list and click **Import**. If it isn't listed, click
+   **Adjust GitHub App Permissions** and give Vercel access to it.
+3. Leave Framework Preset (**Next.js**), Root Directory and build settings as they are.
+4. Open **Environment Variables** and add these four, with the values from your `.env.local`:
+
+   | Name | Value |
+   |------|-------|
+   | `GEMINI_API_KEY` | your Gemini key |
+   | `SUPABASE_URL` | `https://<project>.supabase.co` |
+   | `SUPABASE_SERVICE_ROLE_KEY` | the service-role (secret) key |
+   | `UPLOAD_PASSWORD` | the upload password |
+
+   In `.env.local`, a `$` in the password is written as `\$`. In Vercel, type it as a plain `$`.
+5. Click **Deploy** and wait for "Congratulations" (about 1 to 2 minutes).
+
+## 4. Put the app next to the database
+
+Answers are faster when the app runs in the same region as Supabase.
+
+1. In Supabase: **Project Settings → General** shows the region (e.g. "West EU (Ireland)", `eu-west-1`).
+2. In Vercel: your project → **Settings → Functions → Function Region**, choose the closest one
+   (for Ireland: `dub1`), and save.
+3. **Deployments** → the latest one → **⋯ → Redeploy**, so the change takes effect.
+
+## 5. Check the live site
+
+Open the `….vercel.app` address Vercel gives you, then:
+
+- Ask "Can I get a refund after 20 days?": an answer with sources (the brief's "done" test).
+- Click an example question in a **new** conversation, twice. The second time the answer appears at once:
+  it comes from the answer cache. In Supabase, `answer_cache` now has a row.
+- Open `/upload`, enter a wrong password 6 times: the 6th says "Too many attempts". After 15 minutes
+  you can try again (or delete the `login:…` rows in `rate_limits`).
+- In Vercel: your project → **Logs** shows server errors, if any.
+
+From now on, every `git push` to `main` deploys automatically.
+
+## Limits and costs
+
+- **Gemini free tier:** the daily request quota is per Google Cloud project and resets at midnight
+  Pacific time. When it runs out, the chat says so politely, and the example questions keep working
+  from the cache. For more capacity, enable billing on the same Google project (AI Studio →
+  **Get API key** → your project → **Set up billing**) and set a budget alert in Google Cloud.
+- **Per visitor:** 10 questions a minute and 60 a day, and 5 upload logins every 15 minutes.
+  Change them in `src/lib/rate-limit.ts`.
+- **Vercel Hobby** (free) is meant for personal, non-commercial projects, which a portfolio demo is.
