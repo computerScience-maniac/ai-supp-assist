@@ -1,12 +1,15 @@
+import { isAIBusyError } from "@/lib/ai";
 import { answer } from "@/lib/chat";
-import type { ChatEvent } from "@/lib/chat-events";
+import { BUSY_MESSAGE, type ChatEvent } from "@/lib/chat-events";
 import { parseChatRequest } from "@/lib/chat-request";
 
-export const maxDuration = 30;
+// Leaves room for retries and model fallbacks when the AI service is busy.
+export const maxDuration = 60;
 
 /**
  * Streams an answer as newline-delimited JSON events:
  *   {"type":"text","text":"..."}      pieces of the answer, as they are written
+ *   {"type":"reset"}                   the answer broke off and is restarting: discard the text so far
  *   {"type":"sources","sources":[...]} the passages the answer cited, at the end
  *   {"type":"error","message":"..."}   if something went wrong mid-answer
  */
@@ -21,7 +24,7 @@ export async function POST(request: Request) {
     ({ events } = await answer(parsed.messages));
   } catch (err) {
     console.error("Chat failed before streaming:", err);
-    return Response.json({ error: friendlyError(err) }, { status: 502 });
+    return Response.json({ error: friendlyError(err) }, { status: isAIBusyError(err) ? 503 : 502 });
   }
 
   const encoder = new TextEncoder();
@@ -44,8 +47,5 @@ export async function POST(request: Request) {
 }
 
 function friendlyError(err: unknown): string {
-  if (String(err).includes("429")) {
-    return "The assistant is getting a lot of questions right now. Please try again in a minute.";
-  }
-  return "Sorry, something went wrong. Please try again.";
+  return isAIBusyError(err) ? BUSY_MESSAGE : "Sorry, something went wrong. Please try again.";
 }

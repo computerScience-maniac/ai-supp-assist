@@ -38,6 +38,7 @@ async function ask(q: EvalQuestion) {
       let numbers: number[] = [];
       for await (const event of events) {
         if (event.type === "text") text += event.text;
+        if (event.type === "reset") text = "";
         if (event.type === "sources") {
           sources = [...new Set(event.sources.map((s) => s.documentName))];
           numbers = event.sources.map((s) => s.number);

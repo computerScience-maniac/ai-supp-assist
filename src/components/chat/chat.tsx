@@ -9,6 +9,8 @@ import { SourceList } from "./source-list";
 type Message = {
   role: "user" | "assistant";
   content: string;
+  /** When the question was sent, or when the reply finished (ms since epoch). */
+  time?: number;
   sources?: ChatSource[];
   error?: string;
 };
@@ -17,9 +19,11 @@ type ChatProps = {
   /** Example questions shown before the conversation starts. */
   suggestions?: string[];
   greeting?: string;
+  /** Heading of the copied or downloaded transcript, e.g. "Northwind Hosting support chat". */
+  transcriptTitle?: string;
 };
 
-export function Chat({ suggestions = [], greeting }: ChatProps) {
+export function Chat({ suggestions = [], greeting, transcriptTitle = "Support chat" }: ChatProps) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
@@ -43,7 +47,7 @@ export function Chat({ suggestions = [], greeting }: ChatProps) {
     busyRef.current = true;
     const history = conversationHistory(messages);
 
-    setMessages((prev) => [...prev, { role: "user", content: text }, { role: "assistant", content: "" }]);
+    setMessages((prev) => [...prev, { role: "user", content: text, time: Date.now() }, { role: "assistant", content: "" }]);
     setInput("");
     setBusy(true);
 
@@ -80,8 +84,10 @@ export function Chat({ suggestions = [], greeting }: ChatProps) {
           : err instanceof Error
             ? err.message
             : "Sorry, something went wrong. Please try again.";
-      updateLast((m) => ({ ...m, error: message }));
+      // Never leave a half-finished answer behind: show only the error.
+      updateLast((m) => ({ ...m, content: "", sources: undefined, error: message }));
     } finally {
+      updateLast((m) => ({ ...m, time: Date.now() }));
       busyRef.current = false;
       setBusy(false);
     }
@@ -90,11 +96,19 @@ export function Chat({ suggestions = [], greeting }: ChatProps) {
   function handleEvent(event: ChatEvent) {
     if (event.type === "text") updateLast((m) => ({ ...m, content: m.content + event.text }));
     if (event.type === "sources") updateLast((m) => ({ ...m, sources: event.sources }));
-    if (event.type === "error") updateLast((m) => ({ ...m, error: event.message }));
+    if (event.type === "reset") updateLast((m) => ({ ...m, content: "", sources: undefined }));
+    // Never leave a half-finished answer behind: show only the error.
+    if (event.type === "error") updateLast((m) => ({ ...m, content: "", sources: undefined, error: event.message }));
   }
 
   return (
     <div className="flex h-full min-h-0 flex-col">
+      {messages.length > 0 && (
+        <TranscriptActions
+          getText={() => transcript(messages, transcriptTitle)}
+          disabled={busy}
+        />
+      )}
       <div ref={scrollRef} className="flex-1 space-y-5 overflow-y-auto p-4 sm:p-6" aria-live="polite">
         {messages.length === 0 && (
           <div className="flex flex-col gap-4">
@@ -117,10 +131,11 @@ export function Chat({ suggestions = [], greeting }: ChatProps) {
 
         {messages.map((m, i) =>
           m.role === "user" ? (
-            <div key={i} className="flex justify-end">
+            <div key={i} className="flex flex-col items-end">
               <p className="max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-sm bg-zinc-900 px-4 py-2 text-white">
                 {m.content}
               </p>
+              <Time time={m.time} />
             </div>
           ) : (
             <div key={i} className="max-w-[92%]">
@@ -131,6 +146,7 @@ export function Chat({ suggestions = [], greeting }: ChatProps) {
               )}
               {m.error && <p className="text-sm text-red-600">{m.error}</p>}
               {m.sources && m.sources.length > 0 && <SourceList sources={m.sources} />}
+              <Time time={m.time} />
             </div>
           ),
         )}
@@ -176,17 +192,80 @@ export function Chat({ suggestions = [], greeting }: ChatProps) {
 }
 
 /**
- * The recent conversation to send as context: completed question/answer pairs only.
- * A question whose answer failed is left out, so one error never affects later questions.
+ * The recent conversation to send as context. A failed reply is left out but its
+ * question is kept, so "you didn't answer my question, try again" can be resolved.
  */
 function conversationHistory(messages: Message[]) {
   const history: { role: Message["role"]; content: string }[] = [];
   for (let i = 0; i + 1 < messages.length; i += 2) {
     const [question, reply] = [messages[i], messages[i + 1]];
-    if (reply.error || !reply.content) continue;
-    history.push({ role: "user", content: question.content }, { role: "assistant", content: reply.content });
+    history.push({ role: "user", content: question.content });
+    if (!reply.error && reply.content) history.push({ role: "assistant", content: reply.content });
   }
   return history.slice(-(MAX_HISTORY_MESSAGES - 1));
+}
+
+function formatTime(time: number) {
+  return new Date(time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+function Time({ time }: { time?: number }) {
+  if (!time) return null;
+  return (
+    <time dateTime={new Date(time).toISOString()} className="mt-1 block text-xs text-zinc-400">
+      {formatTime(time)}
+    </time>
+  );
+}
+
+/** The conversation as plain text, with the sources each answer cited. */
+function transcript(messages: Message[], title: string) {
+  const lines = [`${title} (${new Date().toLocaleDateString("en-GB", { dateStyle: "long" })})`, ""];
+  for (const m of messages) {
+    const time = m.time ? `[${formatTime(m.time)}] ` : "";
+    const text = m.error ?? m.content;
+    if (!text) continue;
+    lines.push(`${time}${m.role === "user" ? "You" : "Assistant"}: ${text}`);
+    for (const s of m.sources ?? []) lines.push(`  [${s.number}] ${s.documentName}`);
+    lines.push("");
+  }
+  return lines.join("\n");
+}
+
+function TranscriptActions({ getText, disabled }: { getText: () => string; disabled: boolean }) {
+  const [copied, setCopied] = useState(false);
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(getText());
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      download(); // the clipboard can be unavailable (e.g. on a page served without HTTPS)
+    }
+  }
+
+  function download() {
+    const url = URL.createObjectURL(new Blob([getText()], { type: "text/plain;charset=utf-8" }));
+    const link = Object.assign(document.createElement("a"), {
+      href: url,
+      download: `conversation-${new Date().toISOString().slice(0, 10)}.txt`,
+    });
+    link.click();
+    URL.revokeObjectURL(url);
+  }
+
+  const button = "rounded-md px-2 py-1 hover:bg-zinc-100 hover:text-zinc-900 disabled:opacity-40";
+  return (
+    <div className="flex justify-end gap-1 border-b border-zinc-200 px-3 py-1.5 text-xs text-zinc-600">
+      <button type="button" onClick={copy} disabled={disabled} className={button}>
+        {copied ? "Copied!" : "Copy conversation"}
+      </button>
+      <button type="button" onClick={download} disabled={disabled} className={button}>
+        Download .txt
+      </button>
+    </div>
+  );
 }
 
 function TypingDots() {

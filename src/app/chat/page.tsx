@@ -15,6 +15,7 @@ export default function ChatPage() {
       </header>
       <div className="min-h-0 flex-1 rounded-2xl border border-zinc-200 bg-white shadow-sm">
         <Chat
+          transcriptTitle={`${COMPANY.name} support chat`}
           greeting={`Hi! I can answer questions about ${COMPANY.name}'s plans, billing, refunds and setup.`}
           suggestions={[
             "Can I get a refund after 20 days?",

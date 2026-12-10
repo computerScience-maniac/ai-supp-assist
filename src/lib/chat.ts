@@ -1,5 +1,5 @@
 import "server-only";
-import { getAI, type ChatMessage } from "@/lib/ai";
+import { AIUnavailableError, backoffDelay, getAI, isTransientError, sleep, type ChatMessage } from "@/lib/ai";
 import type { ChatEvent, ChatSource } from "@/lib/chat-events";
 import { CitationRenumberer } from "@/lib/citations";
 import { CANNED_REPLIES, COMPANY, FALLBACK_ANSWER } from "@/lib/company";
@@ -32,18 +32,40 @@ export async function answer(messages: ChatMessage[], options: SearchOptions = {
   return { plan, events: modelReply(messages, plan, passages) };
 }
 
+/** How many times an answer that broke off mid-stream is started over. */
+const MAX_STREAM_RESTARTS = 2;
+
 async function* modelReply(
   messages: ChatMessage[],
   plan: QueryPlan,
   passages: RetrievedChunk[],
 ): AsyncGenerator<ChatEvent> {
-  const stream = getAI().streamChat({ system: buildSystemPrompt(plan, passages), messages });
-  const citations = new CitationRenumberer(passages.length);
+  const system = buildSystemPrompt(plan, passages);
+  let citations: CitationRenumberer;
 
-  for await (const piece of stream) {
-    const text = citations.push(piece);
-    if (text) yield { type: "text", text };
+  // Errors before the first piece are retried inside the provider (with model
+  // fallback). If the model fails part-way, start over: tell the client to
+  // discard the partial text, so a half-finished answer is never left behind.
+  for (let restart = 0; ; restart++) {
+    citations = new CitationRenumberer(passages.length);
+    let sentText = false;
+    try {
+      for await (const piece of getAI().streamChat({ system, messages })) {
+        const text = citations.push(piece);
+        if (text) {
+          sentText = true;
+          yield { type: "text", text };
+        }
+      }
+      break;
+    } catch (err) {
+      if (!isTransientError(err)) throw err;
+      if (restart >= MAX_STREAM_RESTARTS) throw new AIUnavailableError(err);
+      if (sentText) yield { type: "reset" };
+      await sleep(backoffDelay(restart));
+    }
   }
+
   const rest = citations.flush();
   if (rest) yield { type: "text", text: rest };
 
@@ -65,9 +87,11 @@ function buildSystemPrompt(plan: QueryPlan, passages: RetrievedChunk[]): string 
     .map((p, i) => `[${i + 1}] (from "${p.documentName}")\n${p.content}`)
     .join("\n\n---\n\n");
 
-  const parts =
-    plan.queries.length > 1
-      ? `\nThe customer asked ${plan.queries.length} separate things. Answer each one, without repeating them as headings:\n${plan.queries.map((q) => `- ${q}`).join("\n")}\n`
+  const questionList = plan.queries.map((q) => `- ${q}`).join("\n");
+  const parts = plan.revisitsEarlier
+    ? `\nThe customer's latest message asks you to answer their earlier question(s) again. Answer each of these now, as if they had just been asked, without a long apology:\n${questionList}\n`
+    : plan.queries.length > 1
+      ? `\nThe customer asked ${plan.queries.length} separate things. Answer each one, without repeating them as headings:\n${questionList}\n`
       : "";
 
   const tone = plan.frustrated
@@ -79,11 +103,15 @@ Answer the customer's question using ONLY the numbered passages from ${COMPANY.n
 ${parts}${tone}
 Rules:
 - Use only facts stated in the passages. Never use outside knowledge, never guess, and never invent prices, policies, features or contact details.
-- Give complete answers: include the conditions, exceptions, prices, options and reasons from the passages that matter to the question. Be brief, but never leave out a detail that changes the answer.
+- Answer directly in the first sentence: for a yes/no question start with "Yes" or "No" (or "It depends") and the rule that decides it, for example the time limit or price.
+- Then add only the details that matter for this question: the main conditions or exceptions that could change the answer for this customer, or the next step. Keep them short; one line each is enough. Leave out background the customer did not ask about, such as how to request something, or rules for other plans or time periods.
+- When the question asks for a list (for example what is included or excluded), give every item with its own conditions and amounts.
+- Keep the whole answer short: usually 2 to 5 sentences, or a short list. Never leave out a condition, price, fee or deduction that changes the answer for this customer (for example an amount taken off a refund).
 - If something is not included in a plan but can be added (for example as a paid add-on), say so instead of saying it is unavailable.
 - If the question is based on a wrong assumption, politely correct it using the passages.
 - If the passages show that what the customer asks about is not offered or not allowed, say so clearly. That is a complete answer: do not add that something could not be found.
-- If the passages answer only part of the message, answer that part, then say which part you could not find in the documentation and suggest contacting ${COMPANY.supportEmail}.- If the passages answer none of it, reply with exactly this sentence and nothing else:
+- If the passages answer only part of the message, answer that part, then say which part you could not find in the documentation and suggest contacting ${COMPANY.supportEmail}.
+- If the passages answer none of it, reply with exactly this sentence and nothing else:
   "${FALLBACK_ANSWER}"
 - After each sentence that uses a passage, cite it with its number in square brackets, like [1] or [2][3].
 - Go straight to the answer. Do not start with a greeting such as "Hello!" and do not restate the question.
