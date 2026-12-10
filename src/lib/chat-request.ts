@@ -13,7 +13,15 @@ export const MAX_HISTORY_MESSAGES = 8;
 /** Earlier answers can be long; only their start is needed as context. */
 const MAX_HISTORY_CHARS = 1500;
 
-export type ParsedChatRequest = { messages: ChatMessage[] } | { error: string };
+/**
+ * Every earlier question of the conversation, oldest first, so questions about
+ * the chat itself ("what was my first question?") can be answered even when the
+ * messages above have been trimmed. Questions are short, so this stays small.
+ */
+const MAX_EARLIER_QUESTIONS = 50;
+const MAX_EARLIER_QUESTION_CHARS = 300;
+
+export type ParsedChatRequest = { messages: ChatMessage[]; earlierQuestions: string[] } | { error: string };
 
 export function parseChatRequest(body: unknown): ParsedChatRequest {
   const input = (body as { messages?: unknown } | null)?.messages;
@@ -41,5 +49,13 @@ export function parseChatRequest(body: unknown): ParsedChatRequest {
   // The conversation sent to the model must start with a customer message.
   while (history.length && history[0].role !== "user") history.shift();
 
-  return { messages: [...history, { role: "user", content: question }] };
+  const earlierInput = (body as { earlierQuestions?: unknown }).earlierQuestions;
+  const earlierQuestions = Array.isArray(earlierInput)
+    ? earlierInput
+        .filter((q): q is string => typeof q === "string" && q.trim() !== "")
+        .slice(-MAX_EARLIER_QUESTIONS)
+        .map((q) => q.trim().slice(0, MAX_EARLIER_QUESTION_CHARS))
+    : [];
+
+  return { messages: [...history, { role: "user", content: question }], earlierQuestions };
 }

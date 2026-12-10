@@ -53,6 +53,9 @@ export function Chat({ ref, suggestions = [], greeting, transcriptTitle = "Suppo
   // still arriving for a cleared conversation is ignored.
   const requestRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
+  // Every question of this conversation, oldest first: lets the assistant answer
+  // "what was my first question?" even after older messages are trimmed from the context.
+  const askedRef = useRef<string[]>([]);
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   // Hidden pages stay in the DOM (Next.js keeps them for Back), so ids must be unique.
@@ -97,12 +100,14 @@ export function Chat({ ref, suggestions = [], greeting, transcriptTitle = "Suppo
     let failed = false;
 
     setMessages((prev) => [...prev, { role: "user", content: text, time: Date.now() }, { role: "assistant", content: "" }]);
+    const earlierQuestions = askedRef.current;
+    askedRef.current = [...earlierQuestions, text];
 
     try {
       const res = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages: [...history, { role: "user", content: text }] }),
+        body: JSON.stringify({ messages: [...history, { role: "user", content: text }], earlierQuestions }),
         signal: controller.signal,
       });
 
@@ -170,6 +175,7 @@ export function Chat({ ref, suggestions = [], greeting, transcriptTitle = "Suppo
     busyRef.current = false;
     setBusy(false);
     setQueue([]);
+    askedRef.current = [];
     setMessages([]);
     setInput("");
     inputRef.current?.focus();

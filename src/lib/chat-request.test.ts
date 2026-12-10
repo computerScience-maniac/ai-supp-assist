@@ -20,7 +20,18 @@ test("broken history entries are skipped, not fatal", () => {
   const result = parseChatRequest({
     messages: [{ role: "system", content: "x" }, { role: "assistant" }, null, { role: "user", content: "Hi?" }],
   });
-  assert.deepEqual(result, { messages: [{ role: "user", content: "Hi?" }] });
+  assert.deepEqual(result, { messages: [{ role: "user", content: "Hi?" }], earlierQuestions: [] });
+});
+
+test("earlier questions are kept, oldest first, cleaned and bounded", () => {
+  const result = parseChatRequest({
+    messages: [{ role: "user", content: "Last?" }],
+    earlierQuestions: ["First?", 42, "", "x".repeat(500), ...Array.from({ length: 60 }, (_, i) => `Q${i}`)],
+  });
+  assert.ok("earlierQuestions" in result);
+  assert.equal(result.earlierQuestions.length, 50);
+  assert.equal(result.earlierQuestions.at(-1), "Q59");
+  assert.ok(result.earlierQuestions.every((q) => q.length <= 300));
 });
 
 test("empty or whitespace-only questions are rejected", () => {

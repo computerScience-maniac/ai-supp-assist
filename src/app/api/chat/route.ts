@@ -30,7 +30,7 @@ export async function POST(request: Request) {
 
   let events: AsyncIterable<ChatEvent>;
   try {
-    ({ events } = await answer(parsed.messages, { useCache: true }));
+    ({ events } = await answer(parsed.messages, { useCache: true, earlierQuestions: parsed.earlierQuestions }));
   } catch (err) {
     console.error("Chat failed before streaming:", err);
     return Response.json({ error: friendlyError(err) }, { status: isAIBusyError(err) ? 503 : 502 });

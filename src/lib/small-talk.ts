@@ -8,7 +8,7 @@ import { CANNED_REPLIES } from "@/lib/company";
  * planner, which handles the long tail (other languages, typos, mixed messages).
  */
 
-export type SmallTalkKind = "greeting" | "thanks" | "goodbye";
+export type SmallTalkKind = "greeting" | "thanks" | "goodbye" | "assistant";
 
 const PHRASES: Record<SmallTalkKind, string[]> = {
   greeting: [
@@ -24,6 +24,11 @@ const PHRASES: Record<SmallTalkKind, string[]> = {
     "thanks bye", "thank you bye", "ok bye", "okay bye", "thats all", "that is all", "thats it",
     "nothing else", "no thanks", "no thank you", "nope thanks", "im good", "im done", "all good",
     "no thats all", "no thats it", "no im good", "no nothing else", "nothing thanks",
+  ],
+  assistant: [
+    "are you there", "are you still there", "you there", "are you still with me", "are you with me",
+    "are you available", "are you a bot", "are you a robot", "are you human", "are you a human",
+    "are you real", "is anyone there", "anyone there",
   ],
 };
 

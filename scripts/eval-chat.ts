@@ -72,7 +72,9 @@ function check(q: EvalQuestion, { plan, text, sources, numbers }: Result): strin
   if (numbers.some((n, i) => n !== i + 1)) problems.push(`sources numbered ${numbers.join(", ")}`);
 
   if (expectedKind !== "question") {
-    if (text !== CANNED_REPLIES[expectedKind]) problems.push("did not use the expected reply");
+    // Fixed replies are checked word for word; "vague" and "conversation" replies are written per message.
+    const fixed = expectedKind in CANNED_REPLIES ? CANNED_REPLIES[expectedKind as keyof typeof CANNED_REPLIES] : null;
+    if (fixed && expectedKind !== "vague" && text !== fixed) problems.push("did not use the expected reply");
     if (sources.length) problems.push("showed sources");
     return problems;
   }

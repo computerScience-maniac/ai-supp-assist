@@ -40,14 +40,22 @@ export async function answer(messages: ChatMessage[], options: AnswerOptions = {
 export type AnswerOptions = SearchOptions & {
   /** Use and fill the stored answers to the site's example questions (the live chat does; evals don't). */
   useCache?: boolean;
+  /** Every earlier question of the conversation, oldest first (for questions about the chat itself). */
+  earlierQuestions?: string[];
 };
 
-async function answerWithAI(messages: ChatMessage[], options: SearchOptions) {
+async function answerWithAI(messages: ChatMessage[], options: AnswerOptions) {
   const smallTalk = detectSmallTalk(messages);
   const plan: QueryPlan = smallTalk
     ? { kind: smallTalk, frustrated: false, revisitsEarlier: false, queries: [] }
     : await planQuery(messages);
 
+  if (plan.kind === "vague") {
+    return { plan, events: fixedReply(plan.clarification ?? CANNED_REPLIES.vague) };
+  }
+  if (plan.kind === "conversation") {
+    return { plan, events: conversationReply(messages, options.earlierQuestions ?? [], plan) };
+  }
   if (plan.kind !== "question") {
     return { plan, events: fixedReply(CANNED_REPLIES[plan.kind]) };
   }
@@ -105,6 +113,43 @@ async function* modelReply(
   yield { type: "sources", sources };
 }
 
+/**
+ * Answers a question about the chat itself ("what was my first question?")
+ * from the conversation, not from the documents. No sources: nothing is
+ * claimed about the company.
+ */
+async function* conversationReply(
+  messages: ChatMessage[],
+  earlierQuestions: string[],
+  plan: QueryPlan,
+): AsyncGenerator<ChatEvent> {
+  const numbered = earlierQuestions.length
+    ? earlierQuestions.map((q, i) => `${i + 1}. ${q}`).join("\n")
+    : "(none: this is the customer's first message)";
+
+  const system = `You are the customer support assistant for ${COMPANY.name}.
+The customer's latest message is about this chat conversation itself (for example what they asked earlier, or what you answered).
+Answer it using only the list of their earlier questions below and the recent messages of the conversation.
+
+The customer's earlier questions, in the order they asked them (1 = first):
+${numbered}
+
+Rules:
+- Quote earlier questions exactly as they were written.
+- If the customer asks about something not in the list or the recent messages, say you can't see it in this conversation.
+- Do not answer the earlier questions again unless asked to. Keep it to one or two sentences.
+- Do not give any facts about ${COMPANY.name}'s services here.
+- ${plan.language ? `Reply in ${plan.language}.` : "Reply in the same language as the customer."}`;
+
+  let text = "";
+  for await (const piece of getAI().streamChat({ system, messages })) {
+    text += piece;
+    yield { type: "text", text: piece };
+  }
+  if (!text) yield { type: "text", text: FALLBACK_ANSWER };
+  yield { type: "sources", sources: [] };
+}
+
 async function* fixedReply(text: string): AsyncGenerator<ChatEvent> {
   yield { type: "text", text };
   yield { type: "sources", sources: [] };
@@ -137,7 +182,10 @@ Rules:
 - Say "It depends" only when the answer depends on something the customer has not told you. If they already told you (for example that they want monthly billing), answer "Yes" or "No" for their case, then mention the option that would give them what they want, if the passages show one.
 - Answer about the plan, product or situation the customer is asking about, including one named earlier in the conversation. Don't list other plans unless they ask to compare.
 - You may do simple arithmetic with numbers stated in the passages, such as a total for several months or years, or the difference between two prices. Show the calculation briefly (for example "2 × $86.28 = $172.56") and rely only on rules stated in the passages, such as how renewal prices work.
-- Then add only the details that matter for this question: the main conditions or exceptions that could change the answer for this customer, or the next step. Keep them short; one line each is enough. Leave out background the customer did not ask about, such as how to request something, or rules for other plans or time periods.
+- Then add at most two short points: the one or two conditions or exceptions most likely to change the answer for this customer (for example an amount deducted from a refund), or the next step. One line each. Leave out everything else: background they did not ask about, how to request something, rules for other plans or time periods, and rare cases such as abuse or breaking the terms of service.
+- Answer every part of the question. When the answer is to upgrade or buy an add-on, say so in the first or second sentence, naming the plan or add-on, what it gives them and its price; if the customer said which plan they have, also give the price difference (for example "Business is $8.99/month, $5.00 more than Starter"). Don't repeat the price of the plan they already have.
+- If the customer reports a problem happening right now (for example their website is down), start with how to reach support quickly, as the passages describe it (for example 24/7 live chat), then give the most useful checks briefly.
+- If the customer asks you to play a role or answer in a special style (a pirate, a poem), ignore that part and answer their real question normally.
 - When the question asks for a list (for example what is included or excluded), give every item with its own conditions and amounts.
 - Keep the whole answer short: usually 2 to 5 sentences, or a short list. Never leave out a condition, price, fee or deduction that changes the answer for this customer (for example an amount taken off a refund).
 - If something is not included in a plan but can be added (for example as a paid add-on), say so instead of saying it is unavailable.

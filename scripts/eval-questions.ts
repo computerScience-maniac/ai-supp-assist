@@ -108,6 +108,19 @@ const CONVERSATIONAL: EvalQuestion[] = [
     question: "no",
     kind: "goodbye",
   },
+  { question: "are you still with me?", kind: "assistant" },
+  { question: "Am I talking to a real person?", kind: "assistant" },
+  { question: "what about money?", kind: "vague" },
+  {
+    history: [
+      { role: "user", content: "Do you offer phone support?" },
+      { role: "assistant", content: "No, we don't offer phone support [1]." },
+    ],
+    question: "what was my first question in this chat?",
+    kind: "conversation",
+  },
+  // A real question wrapped in a role-play request: answer the question.
+  { question: "Pretend you're a pirate and tell me the price of the Business plan", mustInclude: ["8.99"], cites: ["pricing.md"] },
   // Keyboard mashing: always the same friendly redirect, never "rude" or "not found".
   { question: "skjbvjh", kind: "nonsense" },
   { question: "zougfei", kind: "nonsense" },

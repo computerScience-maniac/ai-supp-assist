@@ -15,7 +15,7 @@ import { getSupabase } from "@/lib/supabase";
  * improvements reach them too. Bump VERSION to drop them all at once.
  */
 
-const VERSION = 1;
+const VERSION = 2; // 2: shorter answers (at most two extra points)
 const MAX_AGE_DAYS = 7;
 
 type CachedAnswer = { text: string; sources: ChatSource[] };
