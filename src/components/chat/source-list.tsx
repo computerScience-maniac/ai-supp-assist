@@ -34,11 +34,18 @@ function SourceItem({ source }: { source: ChatSource }) {
         <span className="min-w-0 font-medium text-zinc-800">{sourceLabel(source)}</span>
         <span className="ml-auto shrink-0 text-xs text-zinc-500">{open ? "Hide passage" : "Show passage"}</span>
       </button>
-      {/* Collapsed: a short preview. Open: the whole passage. */}
-      <blockquote
-        className={`border-t border-zinc-200 px-3 py-2 text-zinc-600 ${open ? "" : "line-clamp-3"}`}
-      >
-        <Markdown text={passageBody(source.content)} compact />
+      {/*
+        Collapsed: about three lines, fading out at the bottom. The height limit is on an
+        inner box without padding, so no part of a fourth line shows below it.
+      */}
+      <blockquote className="border-t border-zinc-200 px-3 py-2 text-zinc-600">
+        <div
+          className={
+            open ? "" : "max-h-[3.75rem] overflow-hidden [mask-image:linear-gradient(to_bottom,black_55%,transparent)]"
+          }
+        >
+          <Markdown text={passageBody(source.content)} compact />
+        </div>
       </blockquote>
     </li>
   );
