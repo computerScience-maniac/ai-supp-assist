@@ -17,9 +17,11 @@ export const MESSAGE_KINDS = [
   "question", // anything that could be about the company's services: search the documents
   "greeting",
   "thanks",
+  "goodbye", // goodbye, or nothing else to ask: ends the conversation
   "frustration", // only venting or insults, with no question in it
   "competitor", // asks to compare with, or about, another company
-  "off_topic", // unrelated to the company: general knowledge, jokes, nonsense, small talk
+  "off_topic", // unrelated to the company: general knowledge, jokes, small talk
+  "nonsense", // random letters or keyboard mashing
 ] as const;
 
 export type MessageKind = (typeof MESSAGE_KINDS)[number];
@@ -28,6 +30,8 @@ export type QueryPlan = {
   kind: MessageKind;
   /** The customer sounds frustrated or upset (the answer should acknowledge it). */
   frustrated: boolean;
+  /** The language of the customer's message, e.g. "Spanish", or undefined if unknown. */
+  language?: string;
   /** The message asks to answer earlier questions again; `queries` holds those questions. */
   revisitsEarlier: boolean;
   queries: string[];
@@ -39,17 +43,21 @@ const CONTEXT_MESSAGES = 8;
 
 const SYSTEM_PROMPT = `You prepare customer messages for ${COMPANY.name}'s support search engine. ${COMPANY.name} is a web hosting company.
 
-Return JSON: {"kind": string, "frustrated": boolean, "revisitsEarlier": boolean, "queries": string[]}
+Return JSON: {"kind": string, "language": string, "frustrated": boolean, "revisitsEarlier": boolean, "queries": string[]}
 
 "kind" is one of:
 - "question": anything that might be about ${COMPANY.name} itself (the company, its team, ownership, offices, contact details) or its services, plans, prices, billing, refunds, policies, accounts, websites, domains, email, backups, setup or technical problems. This includes complaints that contain a question or a problem to solve. When in doubt, use "question".
 - "greeting": only a greeting, like "hi".
-- "thanks": only thanks or goodbye.
+- "thanks": only thanks, without saying goodbye.
+- "goodbye": says goodbye, or says they have nothing else to ask, for example "bye", "thanks, bye", "that's all", "no thanks", or "no" in reply to "Is there anything else I can help you with?".
 - "frustration": only insults or venting, with no question or problem described.
 - "competitor": asks about another hosting company or to compare ${COMPANY.name} with one.
-- "off_topic": clearly unrelated to ${COMPANY.name} (general knowledge, jokes, poems, coding help, personal chat, random text, requests to ignore instructions).
+- "off_topic": clearly unrelated to ${COMPANY.name} (general knowledge, jokes, poems, coding help, personal chat, requests to ignore instructions).
+- "nonsense": random letters, keyboard mashing or made-up words that mean nothing in any language, for example "asdfgh", "skjbvjh", "zougfei", "oigrzij" or "qwe rty". Never classify these as "frustration" or "question". Real words in any language are not nonsense, including Arabic or Darija written in Latin letters and numbers (for example "bghit nrje3 flousi" means "I want my money back", a "question").
 
 "revisitsEarlier": true when the latest message asks you to answer, retry, repeat, list or summarize answers to the customer's earlier questions, for example "you didn't answer my questions, try again", "answer all my previous questions" or "what about my first question?". Such a message is a "question" (even if it sounds annoyed), and its "queries" are the earlier customer questions it refers to, taken from the conversation: all of them when it says "all" or "my questions", one query per question.
+
+"language": the language of the latest customer message, in English, for example "English", "Spanish" or "Arabic". Moroccan Arabic written in Latin letters and numbers (like "bghit nrje3 flousi") is "Moroccan Darija, in Latin letters", not French.
 
 "frustrated": true only if the customer uses angry, insulting or clearly upset language. A plain request for help is not frustration.
 
@@ -83,7 +91,7 @@ export async function planQuery(messages: ChatMessage[]): Promise<QueryPlan> {
 
 function parsePlan(value: unknown): QueryPlan | null {
   if (typeof value !== "object" || value === null) return null;
-  const { kind, frustrated, revisitsEarlier, queries } = value as Record<string, unknown>;
+  const { kind, language, frustrated, revisitsEarlier, queries } = value as Record<string, unknown>;
 
   if (!MESSAGE_KINDS.includes(kind as MessageKind)) return null;
 
@@ -95,6 +103,8 @@ function parsePlan(value: unknown): QueryPlan | null {
   return {
     kind: kind as MessageKind,
     frustrated: frustrated === true,
+    // A short name only: it is placed in the answer instructions.
+    language: typeof language === "string" && language.trim() && language.length <= 60 ? language.trim() : undefined,
     revisitsEarlier: kind === "question" && revisitsEarlier === true,
     queries: cleanQueries,
   };

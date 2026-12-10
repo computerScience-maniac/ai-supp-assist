@@ -1,6 +1,11 @@
 @import "tailwindcss";
 
+/* Screens big enough for the chat to float beside the page: wide, and tall enough (not a phone in landscape). */
+@custom-variant panel (@media (width >= 40rem) and (height >= 32rem));
+
 :root {
+  /* The design is light only: tell the browser, so form fields and scrollbars stay light in dark mode. */
+  color-scheme: light;
   --background: #ffffff;
   --foreground: #171717;
 }

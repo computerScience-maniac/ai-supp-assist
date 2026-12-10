@@ -55,12 +55,13 @@ export async function searchQueries(queries: string[], options: SearchOptions = 
     count: options.count ?? (queries.length > 1 ? MULTI_QUERY_MATCH_COUNT : DEFAULT_MATCH_COUNT),
   });
 
-  const merged = new Map<number, RetrievedChunk>();
+  // Keyed by text, not id: the same passage stored twice (e.g. a document uploaded again) is used once.
+  const merged = new Map<string, RetrievedChunk>();
   const longest = Math.max(...perQuery.map((r) => r.length));
   for (let rank = 0; rank < longest && merged.size < MAX_TOTAL_PASSAGES; rank++) {
     for (const results of perQuery) {
       const chunk = results[rank];
-      if (chunk && !merged.has(chunk.id) && merged.size < MAX_TOTAL_PASSAGES) merged.set(chunk.id, chunk);
+      if (chunk && !merged.has(chunk.content) && merged.size < MAX_TOTAL_PASSAGES) merged.set(chunk.content, chunk);
     }
   }
   return [...merged.values()];

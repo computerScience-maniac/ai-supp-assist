@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import type { ChatSource } from "@/lib/chat-events";
+import { passageBody, sourceLabel } from "@/lib/sources";
 import { Markdown, SourceMarker } from "./markdown";
 
 /** The document passages an answer is based on, shown under the answer. */
@@ -30,21 +31,15 @@ function SourceItem({ source }: { source: ChatSource }) {
         className="flex w-full items-center gap-2 px-3 py-2 text-left"
       >
         <SourceMarker number={source.number} />
-        <span className="font-medium text-zinc-800">{documentTitle(source.documentName)}</span>
-        <span className="ml-auto text-xs text-zinc-500">{open ? "Hide passage" : "Show passage"}</span>
+        <span className="min-w-0 font-medium text-zinc-800">{sourceLabel(source)}</span>
+        <span className="ml-auto shrink-0 text-xs text-zinc-500">{open ? "Hide passage" : "Show passage"}</span>
       </button>
       {/* Collapsed: a short preview. Open: the whole passage. */}
       <blockquote
         className={`border-t border-zinc-200 px-3 py-2 text-zinc-600 ${open ? "" : "line-clamp-3"}`}
       >
-        <Markdown text={source.content} compact />
+        <Markdown text={passageBody(source.content)} compact />
       </blockquote>
     </li>
   );
-}
-
-/** "refund-policy.md" -> "Refund policy" */
-function documentTitle(fileName: string): string {
-  const base = fileName.replace(/\.[^.]+$/, "").replace(/[-_]+/g, " ").trim();
-  return base.charAt(0).toUpperCase() + base.slice(1);
 }

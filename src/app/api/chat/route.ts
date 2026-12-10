@@ -27,17 +27,26 @@ export async function POST(request: Request) {
     return Response.json({ error: friendlyError(err) }, { status: isAIBusyError(err) ? 503 : 502 });
   }
 
+  // Each read by the browser pulls the next event. If the visitor leaves (closes the
+  // tab, refreshes, starts a new conversation), `cancel` stops the answer, so the
+  // model stops writing and nothing is sent to a closed connection.
   const encoder = new TextEncoder();
-  const responseStream = new ReadableStream({
-    async start(controller) {
-      const send = (event: ChatEvent) => controller.enqueue(encoder.encode(JSON.stringify(event) + "\n"));
+  const encode = (event: ChatEvent) => encoder.encode(JSON.stringify(event) + "\n");
+  const iterator = events[Symbol.asyncIterator]();
+  const responseStream = new ReadableStream<Uint8Array>({
+    async pull(controller) {
       try {
-        for await (const event of events) send(event);
+        const { value, done } = await iterator.next();
+        if (done) controller.close();
+        else controller.enqueue(encode(value));
       } catch (err) {
         console.error("Chat failed while streaming:", err);
-        send({ type: "error", message: friendlyError(err) });
+        controller.enqueue(encode({ type: "error", message: friendlyError(err) }));
+        controller.close();
       }
-      controller.close();
+    },
+    async cancel() {
+      await iterator.return?.();
     },
   });
 

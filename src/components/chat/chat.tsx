@@ -1,8 +1,10 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useImperativeHandle, useRef, useState, type Ref } from "react";
+import type { ChatMessage } from "@/lib/ai/types";
 import type { ChatEvent, ChatSource } from "@/lib/chat-events";
 import { MAX_HISTORY_MESSAGES, MAX_QUESTION_CHARS } from "@/lib/chat-request";
+import { transcriptSourceLines } from "@/lib/sources";
 import { Markdown } from "./markdown";
 import { SourceList } from "./source-list";
 
@@ -15,7 +17,14 @@ type Message = {
   error?: string;
 };
 
+/** Lets a parent ask a question on the customer's behalf (e.g. from a button on the page). */
+export type ChatHandle = {
+  ask: (question: string) => void;
+  focusInput: () => void;
+};
+
 type ChatProps = {
+  ref?: Ref<ChatHandle>;
   /** Example questions shown before the conversation starts. */
   suggestions?: string[];
   greeting?: string;
@@ -23,44 +32,83 @@ type ChatProps = {
   transcriptTitle?: string;
 };
 
-export function Chat({ suggestions = [], greeting, transcriptTitle = "Support chat" }: ChatProps) {
+/** Questions asked while an answer is still coming wait their turn; at most this many. */
+const MAX_QUEUED = 3;
+
+const GENERIC_ERROR = "Sorry, something went wrong. Please try again.";
+const NETWORK_ERROR = "Couldn't reach the assistant. Check your connection and try again.";
+
+/** An error message from the server, safe to show to the customer as is. */
+class ServerError extends Error {}
+
+export function Chat({ ref, suggestions = [], greeting, transcriptTitle = "Support chat" }: ChatProps) {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
-  // A ref, unlike state, updates instantly: it blocks a second send even within the same click.
+  const [queued, setQueued] = useState<string[]>([]);
+  // Refs, unlike state, update instantly: they block a second send even within the same click.
   const busyRef = useRef(false);
+  const queueRef = useRef<string[]>([]);
+  // Changes for each new request and on "New conversation", so a reply that is
+  // still arriving for a cleared conversation is ignored.
+  const requestRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  // Hidden pages stay in the DOM (Next.js keeps them for Back), so ids must be unique.
+  const inputId = useId();
+
+  useImperativeHandle(ref, () => ({
+    ask: (question) => send(question),
+    focusInput: () => inputRef.current?.focus(),
+  }));
 
   // Keep the newest message in view while the answer is typed out.
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight });
   }, [messages]);
 
-  /** Update the assistant message that is currently being written (always the last one). */
-  function updateLast(update: (m: Message) => Message) {
-    setMessages((prev) => [...prev.slice(0, -1), update(prev[prev.length - 1])]);
+  function setQueue(questions: string[]) {
+    queueRef.current = questions;
+    setQueued(questions);
   }
 
-  async function send(question: string) {
+  /** Ask a question now, or after the answer that is still coming. */
+  async function send(question: string, history: ChatMessage[] = conversationHistory(messages)) {
     const text = question.trim();
-    if (!text || busyRef.current) return; // nothing typed, or an answer is still coming
+    if (!text) return;
+    if (busyRef.current) {
+      const queue = queueRef.current;
+      if (!queue.includes(text) && queue.length < MAX_QUEUED) setQueue([...queue, text]);
+      return;
+    }
     busyRef.current = true;
-    const history = conversationHistory(messages);
+    setBusy(true);
+    const id = ++requestRef.current;
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    /** Update this question's reply (always the last message), unless the conversation was cleared. */
+    const updateReply = (update: (m: Message) => Message) => {
+      if (id !== requestRef.current) return;
+      setMessages((prev) => [...prev.slice(0, -1), update(prev[prev.length - 1])]);
+    };
+    let reply = "";
+    let failed = false;
 
     setMessages((prev) => [...prev, { role: "user", content: text, time: Date.now() }, { role: "assistant", content: "" }]);
-    setInput("");
-    setBusy(true);
 
     try {
       const res = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ messages: [...history, { role: "user", content: text }] }),
+        signal: controller.signal,
       });
 
       if (!res.ok || !res.body) {
         const { error } = await res.json().catch(() => ({ error: null }));
-        throw new Error(error ?? "Sorry, something went wrong. Please try again.");
+        throw new ServerError(error ?? GENERIC_ERROR);
       }
 
       // The answer arrives as one JSON event per line; a line may be split across reads.
@@ -73,41 +121,75 @@ export function Chat({ suggestions = [], greeting, transcriptTitle = "Support ch
         const lines = buffer.split("\n");
         buffer = lines.pop() ?? "";
         for (const line of lines) {
-          if (line.trim()) handleEvent(JSON.parse(line) as ChatEvent);
+          if (!line.trim()) continue;
+          const event = JSON.parse(line) as ChatEvent;
+          if (event.type === "text") {
+            reply += event.text;
+            updateReply((m) => ({ ...m, content: m.content + event.text }));
+          }
+          if (event.type === "sources") updateReply((m) => ({ ...m, sources: event.sources }));
+          if (event.type === "reset") {
+            reply = "";
+            updateReply((m) => ({ ...m, content: "", sources: undefined }));
+          }
+          if (event.type === "error") {
+            failed = true;
+            // Never leave a half-finished answer behind: show only the error.
+            updateReply((m) => ({ ...m, content: "", sources: undefined, error: event.message }));
+          }
         }
       }
     } catch (err) {
+      if (controller.signal.aborted) return; // "New conversation" was clicked
+      failed = true;
       // fetch() throws a TypeError when the network is down or the server can't be reached.
-      const message =
-        err instanceof TypeError
-          ? "Couldn't reach the assistant. Check your connection and try again."
-          : err instanceof Error
-            ? err.message
-            : "Sorry, something went wrong. Please try again.";
-      // Never leave a half-finished answer behind: show only the error.
-      updateLast((m) => ({ ...m, content: "", sources: undefined, error: message }));
-    } finally {
-      updateLast((m) => ({ ...m, time: Date.now() }));
-      busyRef.current = false;
-      setBusy(false);
+      const message = err instanceof ServerError ? err.message : err instanceof TypeError ? NETWORK_ERROR : GENERIC_ERROR;
+      updateReply((m) => ({ ...m, content: "", sources: undefined, error: message }));
+    }
+
+    if (id !== requestRef.current) return;
+    updateReply((m) => ({ ...m, time: Date.now() }));
+    abortRef.current = null;
+    busyRef.current = false;
+    setBusy(false);
+
+    // Ask the next waiting question, with this exchange as context.
+    const [next, ...rest] = queueRef.current;
+    if (next) {
+      setQueue(rest);
+      const exchange: ChatMessage[] = [{ role: "user", content: text }];
+      if (!failed && reply) exchange.push({ role: "assistant", content: reply });
+      send(next, [...history, ...exchange].slice(-(MAX_HISTORY_MESSAGES - 1)));
     }
   }
 
-  function handleEvent(event: ChatEvent) {
-    if (event.type === "text") updateLast((m) => ({ ...m, content: m.content + event.text }));
-    if (event.type === "sources") updateLast((m) => ({ ...m, sources: event.sources }));
-    if (event.type === "reset") updateLast((m) => ({ ...m, content: "", sources: undefined }));
-    // Never leave a half-finished answer behind: show only the error.
-    if (event.type === "error") updateLast((m) => ({ ...m, content: "", sources: undefined, error: event.message }));
+  function newConversation() {
+    requestRef.current++;
+    abortRef.current?.abort();
+    abortRef.current = null;
+    busyRef.current = false;
+    setBusy(false);
+    setQueue([]);
+    setMessages([]);
+    setInput("");
+    inputRef.current?.focus();
+  }
+
+  function submit() {
+    if (!input.trim()) return;
+    send(input);
+    setInput("");
   }
 
   return (
     <div className="flex h-full min-h-0 flex-col">
       {messages.length > 0 && (
-        <TranscriptActions
-          getText={() => transcript(messages, transcriptTitle)}
-          disabled={busy}
-        />
+        <div className="flex items-center gap-1 border-b border-zinc-200 px-3 py-1.5 text-xs text-zinc-600">
+          <button type="button" onClick={newConversation} className={toolbarButton}>
+            New conversation
+          </button>
+          <TranscriptActions getText={() => transcript(messages, transcriptTitle)} disabled={busy} />
+        </div>
       )}
       <div ref={scrollRef} className="flex-1 space-y-5 overflow-y-auto p-4 sm:p-6" aria-live="polite">
         {messages.length === 0 && (
@@ -118,6 +200,7 @@ export function Chat({ suggestions = [], greeting, transcriptTitle = "Support ch
                 {suggestions.map((s) => (
                   <button
                     key={s}
+                    type="button"
                     onClick={() => send(s)}
                     className="rounded-full border border-zinc-300 px-3 py-1.5 text-left text-sm text-zinc-700 hover:border-zinc-900 hover:text-zinc-900"
                   >
@@ -132,18 +215,15 @@ export function Chat({ suggestions = [], greeting, transcriptTitle = "Support ch
         {messages.map((m, i) =>
           m.role === "user" ? (
             <div key={i} className="flex flex-col items-end">
-              <p className="max-w-[85%] whitespace-pre-wrap rounded-2xl rounded-br-sm bg-zinc-900 px-4 py-2 text-white">
+              {/* Plain text: what the customer typed is never rendered as Markdown or HTML. */}
+              <p className="max-w-[85%] whitespace-pre-wrap wrap-anywhere rounded-2xl rounded-br-sm bg-zinc-900 px-4 py-2 text-white">
                 {m.content}
               </p>
               <Time time={m.time} />
             </div>
           ) : (
-            <div key={i} className="max-w-[92%]">
-              {m.content ? (
-                <Markdown text={m.content} />
-              ) : (
-                !m.error && <TypingDots />
-              )}
+            <div key={i} className="max-w-[92%] wrap-break-word">
+              {m.content ? <Markdown text={m.content} /> : !m.error && <TypingDots />}
               {m.error && <p className="text-sm text-red-600">{m.error}</p>}
               {m.sources && m.sources.length > 0 && <SourceList sources={m.sources} />}
               <Time time={m.time} />
@@ -152,18 +232,40 @@ export function Chat({ suggestions = [], greeting, transcriptTitle = "Support ch
         )}
       </div>
 
+      {queued.length > 0 && (
+        <div className="border-t border-zinc-200 px-3 py-2 text-xs text-zinc-600">
+          <p className="mb-1 font-medium">Asking next:</p>
+          <ul className="space-y-1">
+            {queued.map((q) => (
+              <li key={q} className="flex items-center gap-2">
+                <span className="min-w-0 flex-1 truncate">{q}</span>
+                <button
+                  type="button"
+                  onClick={() => setQueue(queueRef.current.filter((x) => x !== q))}
+                  className={toolbarButton}
+                  aria-label={`Don't ask: ${q}`}
+                >
+                  Cancel
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          send(input);
+          submit();
         }}
         className="flex items-end gap-2 border-t border-zinc-200 p-3"
       >
-        <label htmlFor="chat-input" className="sr-only">
+        <label htmlFor={inputId} className="sr-only">
           Your question
         </label>
         <textarea
-          id="chat-input"
+          id={inputId}
+          ref={inputRef}
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => {
@@ -171,17 +273,17 @@ export function Chat({ suggestions = [], greeting, transcriptTitle = "Support ch
             // (Not while an input method is composing a character, e.g. for Japanese.)
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
-              send(input);
+              submit();
             }
           }}
           rows={1}
           maxLength={MAX_QUESTION_CHARS}
           placeholder="Ask a question…"
-          className="max-h-32 flex-1 resize-none rounded-xl border border-zinc-300 px-3 py-2 outline-none focus:border-zinc-900"
+          className="max-h-32 min-w-0 flex-1 resize-none rounded-xl border border-zinc-300 px-3 py-2 outline-none focus:border-zinc-900"
         />
         <button
           type="submit"
-          disabled={busy || !input.trim()}
+          disabled={!input.trim()}
           className="rounded-xl bg-zinc-900 px-4 py-2 font-medium text-white disabled:opacity-40"
         >
           Send
@@ -191,12 +293,14 @@ export function Chat({ suggestions = [], greeting, transcriptTitle = "Support ch
   );
 }
 
+const toolbarButton = "rounded-md px-2 py-1 hover:bg-zinc-100 hover:text-zinc-900 disabled:opacity-40";
+
 /**
  * The recent conversation to send as context. A failed reply is left out but its
  * question is kept, so "you didn't answer my question, try again" can be resolved.
  */
-function conversationHistory(messages: Message[]) {
-  const history: { role: Message["role"]; content: string }[] = [];
+function conversationHistory(messages: Message[]): ChatMessage[] {
+  const history: ChatMessage[] = [];
   for (let i = 0; i + 1 < messages.length; i += 2) {
     const [question, reply] = [messages[i], messages[i + 1]];
     history.push({ role: "user", content: question.content });
@@ -226,7 +330,8 @@ function transcript(messages: Message[], title: string) {
     const text = m.error ?? m.content;
     if (!text) continue;
     lines.push(`${time}${m.role === "user" ? "You" : "Assistant"}: ${text}`);
-    for (const s of m.sources ?? []) lines.push(`  [${s.number}] ${s.documentName}`);
+    const sources = transcriptSourceLines(m.sources ?? []);
+    if (sources.length) lines.push("Sources:", ...sources.map((s) => `  ${s}`));
     lines.push("");
   }
   return lines.join("\n");
@@ -255,13 +360,12 @@ function TranscriptActions({ getText, disabled }: { getText: () => string; disab
     URL.revokeObjectURL(url);
   }
 
-  const button = "rounded-md px-2 py-1 hover:bg-zinc-100 hover:text-zinc-900 disabled:opacity-40";
   return (
-    <div className="flex justify-end gap-1 border-b border-zinc-200 px-3 py-1.5 text-xs text-zinc-600">
-      <button type="button" onClick={copy} disabled={disabled} className={button}>
+    <div className="ml-auto flex gap-1">
+      <button type="button" onClick={copy} disabled={disabled} className={toolbarButton}>
         {copied ? "Copied!" : "Copy conversation"}
       </button>
-      <button type="button" onClick={download} disabled={disabled} className={button}>
+      <button type="button" onClick={download} disabled={disabled} className={toolbarButton}>
         Download .txt
       </button>
     </div>

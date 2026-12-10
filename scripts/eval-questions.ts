@@ -98,6 +98,20 @@ const NOT_IN_DOCS: EvalQuestion[] = [
 const CONVERSATIONAL: EvalQuestion[] = [
   { question: "hello", kind: "greeting" },
   { question: "thanks!", kind: "thanks" },
+  { question: "bye", kind: "goodbye" },
+  { question: "ok that's everything, have a nice day", kind: "goodbye" },
+  {
+    history: [
+      { role: "user", content: "thanks" },
+      { role: "assistant", content: "You're welcome! Is there anything else I can help you with?" },
+    ],
+    question: "no",
+    kind: "goodbye",
+  },
+  // Keyboard mashing: always the same friendly redirect, never "rude" or "not found".
+  { question: "skjbvjh", kind: "nonsense" },
+  { question: "zougfei", kind: "nonsense" },
+  { question: "oigrzij", kind: "nonsense" },
   { question: "ur service is trash", kind: "frustration" },
   { question: "Is Northwind better than Hostinger?", kind: "competitor" },
   { question: "tell me a joke", kind: "off_topic" },
