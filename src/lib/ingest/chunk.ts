@@ -3,11 +3,15 @@
  * but big enough to keep their meaning.
  *
  * Strategy:
- *  1. Split on paragraphs (blank lines), which keeps related sentences together.
- *  2. Split paragraphs that are too long into sentences (and, rarely, into hard cuts).
- *  3. Pack pieces into chunks of up to `maxChars`.
- *  4. Repeat the last short piece of each chunk at the start of the next one ("overlap"),
- *     so an answer that falls on a boundary is not cut in half.
+ *  1. Markdown documents are first split at their headings, so each section
+ *     (for example one FAQ question) becomes its own chunk. Every chunk keeps the
+ *     headings above it ("FAQ > Websites > Do you support Windows?") as context.
+ *     Text without headings, such as most PDFs, is treated as one section.
+ *  2. Inside a section, split on paragraphs (blank lines), which keeps related
+ *     sentences together; paragraphs that are too long are split into sentences.
+ *  3. Pack paragraphs into chunks of up to `maxChars`.
+ *  4. Repeat the last short paragraph of a chunk at the start of the next one
+ *     ("overlap"), so an answer that falls on a boundary is not cut in half.
  */
 
 export type ChunkOptions = {
@@ -15,11 +19,53 @@ export type ChunkOptions = {
   overlapChars?: number;
 };
 
+type Section = { headings: string[]; body: string };
+
 export function splitIntoChunks(text: string, options: ChunkOptions = {}): string[] {
   const maxChars = options.maxChars ?? 1000;
   const overlapChars = options.overlapChars ?? 200;
 
-  const pieces = normalize(text)
+  return splitIntoSections(normalize(text)).flatMap(({ headings, body }) => {
+    const header = headings.join("\n");
+    const room = Math.max(maxChars - header.length - 2, maxChars / 2);
+    return packParagraphs(body, room, overlapChars).map((chunk) => (header ? `${header}\n\n${chunk}` : chunk));
+  });
+}
+
+/**
+ * Splits Markdown at headings. Each section remembers the chain of headings above it.
+ * Sections with no text of their own (a heading directly followed by a sub-heading)
+ * are not kept as chunks; their heading still appears in the sub-sections' context.
+ */
+function splitIntoSections(text: string): Section[] {
+  const sections: Section[] = [];
+  const stack: { level: number; line: string }[] = [];
+  let body: string[] = [];
+
+  const flush = () => {
+    const content = body.join("\n").trim();
+    if (content) sections.push({ headings: stack.map((h) => h.line), body: content });
+    body = [];
+  };
+
+  for (const line of text.split("\n")) {
+    const heading = line.match(/^(#{1,6})\s+\S/);
+    if (!heading) {
+      body.push(line);
+      continue;
+    }
+    flush();
+    const level = heading[1].length;
+    while (stack.length && stack[stack.length - 1].level >= level) stack.pop();
+    stack.push({ level, line: line.trim() });
+  }
+  flush();
+
+  return sections;
+}
+
+function packParagraphs(text: string, maxChars: number, overlapChars: number): string[] {
+  const pieces = text
     .split(/\n\s*\n/)
     .map((p) => p.trim())
     .filter(Boolean)

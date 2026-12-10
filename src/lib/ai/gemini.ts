@@ -62,5 +62,19 @@ export function createGeminiProvider(apiKey: string): AIProvider {
         if (chunk.text) yield chunk.text;
       }
     },
+
+    async completeJSON({ system, prompt }) {
+      const response = await client.models.generateContent({
+        model: CHAT_MODEL,
+        contents: prompt,
+        config: {
+          systemInstruction: system,
+          temperature: 0,
+          maxOutputTokens: 512,
+          responseMimeType: "application/json", // forces valid JSON output
+        },
+      });
+      return response.text ?? "";
+    },
   };
 }

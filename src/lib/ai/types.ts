@@ -24,6 +24,9 @@ export interface AIProvider {
 
   /** Generate an answer, yielding it piece by piece as it is written. */
   streamChat(options: { system: string; messages: ChatMessage[] }): AsyncIterable<string>;
+
+  /** Generate a complete reply as JSON text (used for small, structured tasks). */
+  completeJSON(options: { system: string; prompt: string }): Promise<string>;
 }
 
 /** Must match the vector(768) column in supabase/schema.sql. */

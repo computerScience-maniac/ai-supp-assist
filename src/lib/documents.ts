@@ -35,3 +35,20 @@ export async function createDocument(name: string): Promise<DocumentRecord> {
   if (error) throw new Error(`Could not create document: ${error.message}`);
   return data;
 }
+
+export async function getDocument(id: string): Promise<DocumentRecord | null> {
+  const { data, error } = await getSupabase()
+    .from("documents")
+    .select(COLUMNS)
+    .eq("id", id)
+    .maybeSingle();
+
+  if (error) throw new Error(`Could not load document: ${error.message}`);
+  return data;
+}
+
+/** Deletes documents (and, through the database cascade, their chunks) with this name. */
+export async function deleteDocumentsByName(name: string): Promise<void> {
+  const { error } = await getSupabase().from("documents").delete().eq("name", name);
+  if (error) throw new Error(`Could not delete document: ${error.message}`);
+}
