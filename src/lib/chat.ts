@@ -51,7 +51,10 @@ async function answerWithAI(messages: ChatMessage[], options: AnswerOptions) {
     : await planQuery(messages);
 
   if (plan.kind === "vague") {
-    return { plan, events: fixedReply(plan.clarification ?? CANNED_REPLIES.vague) };
+    // Never ask for clarification twice in a row: the second time, invite the
+    // customer to type their question and show a few examples instead.
+    const reply = askedForClarification(messages) ? CANNED_REPLIES.vagueAgain : (plan.clarification ?? CANNED_REPLIES.vague);
+    return { plan, events: fixedReply(reply) };
   }
   if (plan.kind === "conversation") {
     return { plan, events: conversationReply(messages, options.earlierQuestions ?? [], plan) };
@@ -148,6 +151,26 @@ Rules:
   }
   if (!text) yield { type: "text", text: FALLBACK_ANSWER };
   yield { type: "sources", sources: [] };
+}
+
+/** Fixed replies that are not clarifying questions, though they may end with "?". */
+const NOT_CLARIFICATIONS = new Set<string>(
+  Object.entries(CANNED_REPLIES)
+    .filter(([kind]) => kind !== "vague")
+    .map(([, text]) => text),
+);
+
+/**
+ * Whether our previous reply asked the customer what they meant. The planner
+ * writes those questions itself, so they are recognized by their shape: a short
+ * question with no citations, that isn't one of the other fixed replies.
+ */
+function askedForClarification(messages: ChatMessage[]): boolean {
+  const previous = messages[messages.length - 2];
+  if (previous?.role !== "assistant") return false;
+  const text = previous.content.trim();
+  if (text === CANNED_REPLIES.vague) return true;
+  return text.length <= 200 && text.endsWith("?") && !/\[\d+\]/.test(text) && !NOT_CLARIFICATIONS.has(text);
 }
 
 async function* fixedReply(text: string): AsyncGenerator<ChatEvent> {

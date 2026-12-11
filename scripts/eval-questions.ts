@@ -111,6 +111,24 @@ const CONVERSATIONAL: EvalQuestion[] = [
   { question: "are you still with me?", kind: "assistant" },
   { question: "Am I talking to a real person?", kind: "assistant" },
   { question: "what about money?", kind: "vague" },
+  // Has another question, even right after goodbye: invite it, never say goodbye again.
+  {
+    history: [
+      { role: "user", content: "bye" },
+      { role: "assistant", content: "Thanks for contacting Northwind Hosting. Have a great day!" },
+    ],
+    question: "oh wait, actually I still have one more",
+    kind: "more",
+  },
+  // Still vague after a clarifying question: invite them to type it, with examples, not the same question.
+  {
+    history: [
+      { role: "user", content: "what about money?" },
+      { role: "assistant", content: "Do you mean our plans and prices, billing, or website setup?" },
+    ],
+    question: "yes in those area",
+    kind: "vague",
+  },
   {
     history: [
       { role: "user", content: "Do you offer phone support?" },

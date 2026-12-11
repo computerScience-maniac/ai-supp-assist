@@ -70,6 +70,12 @@ export const CANNED_REPLIES = {
   assistant:
     `Yes, I'm here! I'm ${COMPANY.name}'s AI assistant, and I answer from our documentation. ` +
     `If you'd rather talk to a person, our support team is at ${COMPANY.supportEmail}. What would you like to know?`,
+  // The customer says they have another question, without asking it yet.
+  more: "Of course! What would you like to know?",
   // Used when the planner's own clarifying question is missing or unusable.
   vague: "Could you tell me a bit more about what you need? For example, are you asking about prices, billing or a refund?",
+  // Used instead of a second clarifying question in a row, so the chat never loops.
+  vagueAgain:
+    "No problem! Just type your question in your own words. For example:\n\n" +
+    CHAT_SUGGESTIONS.map((q) => `- ${q}`).join("\n"),
 } as const;
