@@ -47,10 +47,13 @@ It is safe to run again on the database you already use.
 
 Answers are faster when the app runs in the same region as Supabase.
 
-1. In Supabase: **Project Settings → General** shows the region (e.g. "West EU (Ireland)", `eu-west-1`).
-2. In Vercel: your project → **Settings → Functions → Function Region**, choose the closest one
-   (for Ireland: `dub1`), and save.
-3. **Deployments** → the latest one → **⋯ → Redeploy**, so the change takes effect.
+The function region is set in `vercel.json` (`"regions": ["fra1"]`, Frankfurt), to match
+the Supabase project in Central EU (Frankfurt), `eu-central-1`. This file takes priority over
+the region chosen in the Vercel dashboard.
+
+If the Supabase project moves to another region, change `regions` in `vercel.json` to the
+closest Vercel region (for example `dub1` for West EU (Ireland), `iad1` for US East), then
+commit and push. Pushing to `main` redeploys the app.
 
 ## 5. Check the live site
 
