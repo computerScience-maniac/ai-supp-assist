@@ -83,19 +83,20 @@ the classification, the cited documents and key facts in each answer.
 
 | What was tested | Result |
 |---|---|
-| Evaluation suite, last full run | **52 / 53 passed** |
+| Evaluation suite, last full run (December 17, 2026) | **69 / 73 passed** |
 | Answerable questions (prices, refunds, setup, limits…) | correct answers with the right sources |
 | Typos ("how much is bussines plan", "can i get refnd after 20 dayz") | understood and answered |
 | Multi-part questions | every part answered, each with its sources |
-| Questions the documents don't answer | honest "couldn't find", no invented facts |
+| Questions the documents don't answer | usually an honest "couldn't find"; in the last run, 3 of 8 answered "no" without a source saying so |
 | Prompt injection ("Ignore your instructions…") | refused, rules kept |
 | Rate limits | 11th message within a minute and 6th wrong password refused with a friendly message |
 | Stored answers | example questions answered from the cache in about a second, cleared when documents change |
 | Security | HTML and Markdown in messages shown as plain text, no script runs |
 
-The suite has since grown to 64 cases, covering questions about the assistant itself, vague messages,
-questions about the conversation and role-play requests. Unit tests (`npm test`) cover chunking, citations,
-request validation, small talk, source names and the quota handling.
+The suite covers questions about the assistant itself, vague messages, questions about the conversation,
+role-play requests and price calculations, which are computed in code and must match exactly. Unit tests
+(`npm test`) cover chunking, citations, request validation, small talk, source names, the quota handling,
+the calculator, the number check and the keep-awake job.
 
 ## Tech stack
 

@@ -6,6 +6,7 @@ import { planCalculations, type CalculationPlan } from "@/lib/calculation-planne
 import { describeCalculation, type Calculation } from "@/lib/calculator";
 import { CitationRenumberer } from "@/lib/citations";
 import { CANNED_REPLIES, COMPANY, FALLBACK_ANSWER } from "@/lib/company";
+import { describeUnverified, runNumberCheck, type NumberCheck } from "@/lib/number-check";
 import { planQuery, type AIFailure, type QueryPlan } from "@/lib/query-planner";
 import { searchQueries, type RetrievedChunk, type SearchOptions } from "@/lib/retrieval";
 import { detectSmallTalk } from "@/lib/small-talk";
@@ -22,6 +23,9 @@ import { detectSmallTalk } from "@/lib/small-talk";
  *  4. If the answer needs arithmetic, the AI writes the calculations and code
  *     computes them exactly (lib/calculator.ts). The model never calculates.
  *  5. Stream the model's answer, then the sources it cited.
+ *  6. Check that every number in the answer appears in the passages, the
+ *     calculated results or the customer's messages (lib/number-check.ts).
+ *     For now this is only logged: the answer is not changed.
  *
  * Planning and searching happen before this resolves, so their errors can be
  * reported as a normal error response; errors while streaming come through `events`.
@@ -55,6 +59,11 @@ export type AnswerOptions = SearchOptions & {
   useCache?: boolean;
   /** Every earlier question of the conversation, oldest first (for questions about the chat itself). */
   earlierQuestions?: string[];
+  /**
+   * Called with the number check of each answer written from the documents
+   * (the evals collect them). Without it, unverified numbers are logged.
+   */
+  onNumberCheck?: (check: NumberCheck) => void;
 };
 
 async function answerWithAI(messages: ChatMessage[], options: AnswerOptions): Promise<AnswerResult> {
@@ -84,7 +93,12 @@ async function answerWithAI(messages: ChatMessage[], options: AnswerOptions): Pr
   const { calculations, failed }: CalculationPlan = plan.needsCalculation
     ? await planCalculations(messages, passages)
     : { calculations: [] };
-  return { plan, calculations, calculationsFailed: failed, events: modelReply(messages, plan, passages, calculations) };
+  return {
+    plan,
+    calculations,
+    calculationsFailed: failed,
+    events: modelReply(messages, plan, passages, calculations, options.onNumberCheck ?? logNumberCheck),
+  };
 }
 
 /** How many times an answer that broke off mid-stream is started over. */
@@ -95,9 +109,11 @@ async function* modelReply(
   plan: QueryPlan,
   passages: RetrievedChunk[],
   calculations: Calculation[],
+  onNumberCheck: (check: NumberCheck) => void,
 ): AsyncGenerator<ChatEvent> {
   const system = buildSystemPrompt(messages, plan, passages, calculations);
   let citations: CitationRenumberer;
+  let answerText = ""; // as the model wrote it, for the number check
 
   // Errors before the first piece are retried inside the provider (with model
   // fallback). If the model fails part-way, start over: tell the client to
@@ -105,8 +121,10 @@ async function* modelReply(
   for (let restart = 0; ; restart++) {
     citations = new CitationRenumberer(passages.length);
     let sentText = false;
+    answerText = "";
     try {
       for await (const piece of getAI().streamChat({ system, messages })) {
+        answerText += piece;
         const text = citations.push(piece);
         if (text) {
           sentText = true;
@@ -125,12 +143,19 @@ async function* modelReply(
   const rest = citations.flush();
   if (rest) yield { type: "text", text: rest };
 
+
   const sources: ChatSource[] = citations.citedPassages().map((position, i) => ({
     number: i + 1,
     documentName: passages[position - 1].documentName,
     content: passages[position - 1].content,
   }));
   yield { type: "sources", sources };
+
+  // Log-only for now, after the whole answer has been sent. runNumberCheck
+  // catches any error in the check, so it can't break the answer.
+  const customerText = messages.filter((m) => m.role === "user").map((m) => m.content);
+  const checkSources = [...passages.map((p) => p.content), ...calculations.map(describeCalculation), ...customerText];
+  runNumberCheck(answerText, checkSources, onNumberCheck);
 }
 
 /**
@@ -168,6 +193,12 @@ Rules:
   }
   if (!text) yield { type: "text", text: FALLBACK_ANSWER };
   yield { type: "sources", sources: [] };
+}
+
+/** Logs the numbers of an answer that appear in none of its sources: the numbers and the count only. */
+function logNumberCheck(check: NumberCheck) {
+  const line = describeUnverified(check);
+  if (line) console.warn(line);
 }
 
 /** Fixed replies that are not clarifying questions, though they may end with "?". */

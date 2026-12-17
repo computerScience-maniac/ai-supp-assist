@@ -16,6 +16,10 @@
  * marks a fallback model, used when the preferred one was busy. A failed
  * question's answer is printed in full.
  *
+ * Each answer written from the documents also gets a number check: numbers
+ * found in none of its sources are listed ("numbers:" line and a summary at
+ * the end). For now this is reported only, not scored.
+ *
  * When Gemini is overloaded or rate limited, a question is retried after a
  * wait (RETRY_WAITS_MS). If it still can't be answered, or the daily quota is
  * used up, the question is reported as "not run" (not as failed) and the run
@@ -28,6 +32,7 @@ import { describeCalculation } from "@/lib/calculator";
 import { answer } from "@/lib/chat";
 import { parseChatRequest } from "@/lib/chat-request";
 import { CANNED_REPLIES, COMPANY, FALLBACK_ANSWER } from "@/lib/company";
+import type { NumberCheck } from "@/lib/number-check";
 import type { AIFailure } from "@/lib/query-planner";
 import { DEFAULT_MIN_SIMILARITY } from "@/lib/retrieval";
 import { EVAL_GROUPS, type EvalQuestion } from "./eval-questions";
@@ -84,8 +89,12 @@ async function ask(q: EvalQuestion) {
     // The models that answered this attempt (a retry starts the list over).
     const models: ModelUse[] = [];
     onModelUsed((use) => models.push(use));
+    let numberCheck: NumberCheck | undefined;
     try {
-      const { plan, calculations = [], calculationsFailed, events } = await answer(parsed.messages, { minSimilarity });
+      const { plan, calculations = [], calculationsFailed, events } = await answer(parsed.messages, {
+        minSimilarity,
+        onNumberCheck: (check) => (numberCheck = check),
+      });
       if (plan.plannerFailed) throw new NotRunError(plan.plannerFailed, "query planning got no answer from Gemini");
       if (calculationsFailed) throw new NotRunError(calculationsFailed, "the calculation step got no answer from Gemini");
       let text = "";
@@ -100,7 +109,7 @@ async function ask(q: EvalQuestion) {
         }
         if (event.type === "error") throw new Error(event.message);
       }
-      return { plan, calculations, models, text: text.trim(), sources, numbers };
+      return { plan, calculations, models, numberCheck, text: text.trim(), sources, numbers };
     } catch (err) {
       const failure = aiFailure(err);
       if (!failure) throw err;
@@ -115,6 +124,12 @@ async function ask(q: EvalQuestion) {
 }
 
 type Result = Awaited<ReturnType<typeof ask>>;
+
+/** " [backup model: ...]" when a fallback model did any step, else "". */
+function backupNote(result: Result): string {
+  const backups = result.models.filter((m) => m.backup && m.task !== "embedding").map((m) => m.model);
+  return backups.length ? ` [backup model: ${[...new Set(backups)].join(", ")}]` : "";
+}
 
 /**
  * Which model did each step, e.g. "plan gemini-3.5-flash-lite · answer gemini-3.5-flash (BACKUP)".
@@ -186,6 +201,8 @@ async function main() {
   let passed = 0, total = 0;
   const failures: string[] = [];
   const notRun: string[] = [];
+  /** Answers with numbers found in none of their sources (log-only: not scored). */
+  const flagged: string[] = [];
 
   const selected = EVAL_GROUPS.filter((g) => !groups || groups.some((prefix) => g.label.toLowerCase().startsWith(prefix)));
   if (groups && selected.length === 0) throw new Error(`No group label starts with: ${groups.join(", ")}`);
@@ -219,14 +236,17 @@ async function main() {
       if (result.plan.kind === "question") console.log(`    queries: ${result.plan.queries.join(" | ")}`);
       for (const c of result.calculations) console.log(`    calc: ${describeCalculation(c)}`);
       console.log(`    models: ${describeModels(result.models)}`);
+      const unverified = result.numberCheck?.unverified ?? [];
+      if (result.numberCheck) {
+        console.log(`    numbers: ${result.numberCheck.checked} checked${unverified.length ? `, NOT IN SOURCES: ${unverified.map((n) => `${n.text} ("…${n.context}…")`).join("; ")}` : ""}`);
+      }
+      if (unverified.length) flagged.push(`${label}: ${unverified.map((n) => n.text).join(", ")}${backupNote(result)}`);
       const shown = result.text.replace(/\s+/g, " ");
       console.log(`    ${only || problems.length ? shown : shown.slice(0, 240)}`);
       if (result.sources.length) console.log(`    sources: ${result.sources.join(", ")}`);
       for (const p of problems) console.log(`    PROBLEM: ${p}`);
 
-      const backups = result.models.filter((m) => m.backup && m.task !== "embedding").map((m) => m.model);
-      const backupNote = backups.length ? ` [backup model: ${[...new Set(backups)].join(", ")}]` : "";
-      if (problems.length) failures.push(`${label}: ${problems.join("; ")}${backupNote}`);
+      if (problems.length) failures.push(`${label}: ${problems.join("; ")}${backupNote(result)}`);
       else passed++;
       await sleep(PAUSE_MS);
     }
@@ -238,6 +258,8 @@ async function main() {
   console.log(`Passed ${passed}, failed ${failures.length}, not run ${notRun.length} (total ${total}).`);
   if (failures.length) console.log(`\nFailed:`);
   for (const f of failures) console.log(`  ✗ ${f}`);
+  if (flagged.length) console.log(`\nNumbers not found in the sources (number check, log-only, not scored):`);
+  for (const f of flagged) console.log(`  ? ${f}`);
   if (notRun.length) console.log(`\nNot run (Gemini unavailable, not scored):`);
   for (const n of notRun) console.log(`  – ${n}`);
   process.exitCode = failures.length ? 1 : notRun.length ? 2 : 0;
