@@ -295,6 +295,10 @@ export function Chat({ ref, suggestions = [], greeting, transcriptTitle = "Suppo
           Send
         </button>
       </form>
+      <p className="px-3 pb-2 text-[11px] leading-snug text-zinc-500">
+        Messages are sent to Google&apos;s Gemini API. On the free tier Google may use them to improve its
+        models, so don&apos;t share personal or confidential information.
+      </p>
     </div>
   );
 }
