@@ -98,6 +98,14 @@ role-play requests and price calculations, which are computed in code and must m
 (`npm test`) cover chunking, citations, request validation, small talk, source names, the quota handling,
 the calculator, the number check and the keep-awake job.
 
+## Can be extended with
+
+- **More document formats:** Word files and web pages as knowledge sources, next to the PDF, TXT and Markdown supported today.
+- **An admin page for the documents:** list, replace and delete them without touching code (the upload page only adds them today).
+- **More chat channels:** WhatsApp or Messenger, answered by the same assistant as the website chat.
+- **Handoff to a person:** pass the conversation to a human agent or a help desk (e.g. Zendesk, Freshdesk) when the bot can't answer.
+- **Conversation analytics:** the most frequent questions and the ones the documents couldn't answer, to show what to document next.
+
 ## Tech stack
 
 - **Next.js 16** (App Router), **React 19**, **TypeScript**, **Tailwind CSS 4**
