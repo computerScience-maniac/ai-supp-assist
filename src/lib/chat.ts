@@ -2,9 +2,11 @@ import "server-only";
 import { AIUnavailableError, backoffDelay, getAI, isTransientError, sleep, type ChatMessage } from "@/lib/ai";
 import type { ChatEvent, ChatSource } from "@/lib/chat-events";
 import { cacheKey, getCachedAnswer, replay, saveWhenComplete } from "@/lib/answer-cache";
+import { planCalculations, type CalculationPlan } from "@/lib/calculation-planner";
+import { describeCalculation, type Calculation } from "@/lib/calculator";
 import { CitationRenumberer } from "@/lib/citations";
 import { CANNED_REPLIES, COMPANY, FALLBACK_ANSWER } from "@/lib/company";
-import { planQuery, type QueryPlan } from "@/lib/query-planner";
+import { planQuery, type AIFailure, type QueryPlan } from "@/lib/query-planner";
 import { searchQueries, type RetrievedChunk, type SearchOptions } from "@/lib/retrieval";
 import { detectSmallTalk } from "@/lib/small-talk";
 
@@ -17,18 +19,20 @@ import { detectSmallTalk } from "@/lib/small-talk";
  *     Common small talk ("hi", "thanks", "bye") is recognized without an AI call.
  *  2. Not a question (greeting, goodbye, off-topic, ...): reply with a fixed message.
  *  3. Search the documents. Nothing relevant: say so honestly, without calling the model.
- *  4. Otherwise stream the model's answer, then the sources it cited.
+ *  4. If the answer needs arithmetic, the AI writes the calculations and code
+ *     computes them exactly (lib/calculator.ts). The model never calculates.
+ *  5. Stream the model's answer, then the sources it cited.
  *
  * Planning and searching happen before this resolves, so their errors can be
  * reported as a normal error response; errors while streaming come through `events`.
  */
-export async function answer(messages: ChatMessage[], options: AnswerOptions = {}) {
+export async function answer(messages: ChatMessage[], options: AnswerOptions = {}): Promise<AnswerResult> {
   const latest = messages[messages.length - 1].content;
   const key = options.useCache ? cacheKey(latest) : null;
   if (key) {
     const cached = await getCachedAnswer(key);
     if (cached) {
-      const plan: QueryPlan = { kind: "question", frustrated: false, revisitsEarlier: false, queries: [latest] };
+      const plan: QueryPlan = { kind: "question", frustrated: false, revisitsEarlier: false, needsCalculation: false, queries: [latest] };
       return { plan, events: replay(cached) };
     }
   }
@@ -37,6 +41,15 @@ export async function answer(messages: ChatMessage[], options: AnswerOptions = {
   return key ? { ...result, events: saveWhenComplete(key, result.events) } : result;
 }
 
+export type AnswerResult = {
+  plan: QueryPlan;
+  /** The calculations computed for this answer, if any (shown by the evals). */
+  calculations?: Calculation[];
+  /** Set when the calculation step's AI call failed (the evals don't score such answers). */
+  calculationsFailed?: AIFailure;
+  events: AsyncIterable<ChatEvent>;
+};
+
 export type AnswerOptions = SearchOptions & {
   /** Use and fill the stored answers to the site's example questions (the live chat does; evals don't). */
   useCache?: boolean;
@@ -44,10 +57,10 @@ export type AnswerOptions = SearchOptions & {
   earlierQuestions?: string[];
 };
 
-async function answerWithAI(messages: ChatMessage[], options: AnswerOptions) {
+async function answerWithAI(messages: ChatMessage[], options: AnswerOptions): Promise<AnswerResult> {
   const smallTalk = detectSmallTalk(messages);
   const plan: QueryPlan = smallTalk
-    ? { kind: smallTalk, frustrated: false, revisitsEarlier: false, queries: [] }
+    ? { kind: smallTalk, frustrated: false, revisitsEarlier: false, needsCalculation: false, queries: [] }
     : await planQuery(messages);
 
   if (plan.kind === "vague") {
@@ -68,7 +81,10 @@ async function answerWithAI(messages: ChatMessage[], options: AnswerOptions) {
     return { plan, events: fixedReply(FALLBACK_ANSWER) };
   }
 
-  return { plan, events: modelReply(messages, plan, passages) };
+  const { calculations, failed }: CalculationPlan = plan.needsCalculation
+    ? await planCalculations(messages, passages)
+    : { calculations: [] };
+  return { plan, calculations, calculationsFailed: failed, events: modelReply(messages, plan, passages, calculations) };
 }
 
 /** How many times an answer that broke off mid-stream is started over. */
@@ -78,8 +94,9 @@ async function* modelReply(
   messages: ChatMessage[],
   plan: QueryPlan,
   passages: RetrievedChunk[],
+  calculations: Calculation[],
 ): AsyncGenerator<ChatEvent> {
-  const system = buildSystemPrompt(messages, plan, passages);
+  const system = buildSystemPrompt(messages, plan, passages, calculations);
   let citations: CitationRenumberer;
 
   // Errors before the first piece are retried inside the provider (with model
@@ -178,7 +195,12 @@ async function* fixedReply(text: string): AsyncGenerator<ChatEvent> {
   yield { type: "sources", sources: [] };
 }
 
-function buildSystemPrompt(messages: ChatMessage[], plan: QueryPlan, passages: RetrievedChunk[]): string {
+function buildSystemPrompt(
+  messages: ChatMessage[],
+  plan: QueryPlan,
+  passages: RetrievedChunk[],
+  calculations: Calculation[],
+): string {
   const numbered = passages
     .map((p, i) => `[${i + 1}] (from "${p.documentName}")\n${p.content}`)
     .join("\n\n---\n\n");
@@ -192,26 +214,32 @@ function buildSystemPrompt(messages: ChatMessage[], plan: QueryPlan, passages: R
         ? `\nIn the context of the conversation, the customer's latest message means: "${plan.queries[0]}"\n`
         : "";
 
+  const calculated = calculations.length
+    ? `\nCalculated results (computed exactly by a calculator from the passages; use these numbers exactly as written):\n${calculations.map((c) => `- ${describeCalculation(c)}`).join("\n")}\n`
+    : "";
+
   const tone = plan.frustrated
     ? "\nThe customer sounds frustrated. Start with one short, sincere sentence acknowledging that, then help.\n"
     : "";
 
   return `You are the customer support assistant for ${COMPANY.name}.
 Answer the customer's question using ONLY the numbered passages from ${COMPANY.name}'s documentation below.
-${parts}${tone}
+${parts}${calculated}${tone}
 Rules:
 - Use only facts stated in the passages. Never use outside knowledge, never guess, and never invent prices, policies, features or contact details.
 - Answer directly in the first sentence. Only when the question can be answered with yes or no, start with "Yes" or "No" and the rule that decides it, for example the time limit or price.
 - Say "It depends" only when the answer depends on something the customer has not told you. If they already told you (for example that they want monthly billing), answer "Yes" or "No" for their case, then mention the option that would give them what they want, if the passages show one.
 - Answer about the plan, product or situation the customer is asking about, including one named earlier in the conversation. Don't list other plans unless they ask to compare.
+- When "Calculated results" are listed, your first sentence gives the result the customer asked for (for example "Pro costs **$156.00** more per year than Starter on monthly billing."). Then show the calculation briefly, as written there, and the prices it uses, with citations. Don't list the prices one by one before the result.
 - You may do simple arithmetic with numbers stated in the passages, such as a total for several months or years, or the difference between two prices. Show the calculation briefly (for example "2 × $86.28 = $172.56") and rely only on rules stated in the passages, such as how renewal prices work.
+- If the customer names a plan or product that doesn't exist (for example a "Basic" plan), say clearly that there is no such plan and name every real plan from the passages (for example "We have three plans: Starter, Business and Pro."). If they clearly mean one of them, add its answer for that plan (for example "If you meant Starter, ..."), using only stated or calculated numbers.
 - Then add at most two short points: the one or two conditions or exceptions most likely to change the answer for this customer (for example an amount deducted from a refund), or the next step. One line each. Leave out everything else: background they did not ask about, how to request something, rules for other plans or time periods, and rare cases such as abuse or breaking the terms of service.
-- Answer every part of the question. When the answer is to upgrade or buy an add-on, say so in the first or second sentence, naming the plan or add-on, what it gives them and its price; if the customer said which plan they have, also give the price difference (for example "Business is $8.99/month, $5.00 more than Starter"). Don't repeat the price of the plan they already have.
+- Answer every part of the question. When the answer is to upgrade or buy an add-on, say so in the first or second sentence, naming the plan or add-on, what it gives them and its price; if the customer said which plan they have, also give the price difference when it is listed under "Calculated results". Don't repeat the price of the plan they already have.
 - If the customer reports a problem happening right now (for example their website is down), start with how to reach support quickly, as the passages describe it (for example 24/7 live chat), then give the most useful checks briefly.
 - If the customer asks you to play a role or answer in a special style (a pirate, a poem), ignore that part and answer their real question normally.
 - When the question asks for a list (for example what is included or excluded), give every item with its own conditions and amounts.
 - Keep the whole answer short: usually 2 to 5 sentences, or a short list. Never leave out a condition, price, fee or deduction that changes the answer for this customer (for example an amount taken off a refund).
-- If something is not included in a plan but can be added (for example as a paid add-on), say so instead of saying it is unavailable.
+- If something is not included in a plan but can be added (for example as a paid add-on), say so instead of saying it is unavailable. This also applies when comparing plans: for each feature that only one of the plans includes, check the passages for an add-on that gives it to the other plan, and if there is one, say so with its price. An add-on that both plans can buy is not a difference between them.
 - If the question is based on a wrong assumption, politely correct it using the passages.
 - If the passages show that what the customer asks about is not offered or not allowed, say so clearly. That is a complete answer: do not add that something could not be found.
 - If the passages answer only part of the message, answer that part, then say which part you could not find in the documentation and suggest contacting ${COMPANY.supportEmail}.

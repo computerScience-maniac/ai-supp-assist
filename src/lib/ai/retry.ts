@@ -99,6 +99,18 @@ function orderByHealth(models: readonly string[]): string[] {
   return [...ready, ...cooling];
 }
 
+/** Which model answered a call: `backup` when it wasn't the first configured model. */
+export type ModelUse = { task: string; model: string; backup: boolean };
+let modelUseListener: ((use: ModelUse) => void) | undefined;
+
+/**
+ * Calls `listener` each time a model answers (for a stream: when its first piece
+ * arrives). Used by the evals to show when a backup model gave the answer.
+ */
+export function onModelUsed(listener: ((use: ModelUse) => void) | undefined) {
+  modelUseListener = listener;
+}
+
 /** An attempt that got no response in time. Overloaded models sometimes take 30s+ to fail. */
 class AttemptTimeoutError extends Error {
   readonly status = 504;
@@ -159,6 +171,7 @@ export async function withFallback<T>(
       try {
         const result = await call(model, controller.signal);
         coolingUntil.delete(model);
+        modelUseListener?.({ task, model, backup: model !== models[0] });
         return result;
       } catch (caught) {
         const err = controller.signal.aborted ? new AttemptTimeoutError(model, timeout) : caught;
@@ -201,6 +214,21 @@ export function reportModelFailure(model: string, err: unknown) {
   if (!isTransientError(err)) return;
   markFailed(model);
   console.warn(`[ai] ${model} failed mid-stream: ${shortError(err)}`);
+}
+
+/**
+ * Runs `call` and parses its reply as JSON. A reply that isn't valid JSON (the
+ * model's mistake, not an outage) is asked for once more; if the second reply
+ * isn't valid either, its SyntaxError is thrown. Errors from `call` are thrown as is.
+ */
+export async function parseJSONWithRetry(task: string, call: () => Promise<string>): Promise<unknown> {
+  try {
+    return JSON.parse(await call());
+  } catch (err) {
+    if (!(err instanceof SyntaxError)) throw err;
+    console.warn(`[ai] ${task}: reply was not valid JSON, asking once more: ${err.message}`);
+  }
+  return JSON.parse(await call());
 }
 
 /** How long the API asked us to wait before retrying (Google's RetryInfo), or 0. */

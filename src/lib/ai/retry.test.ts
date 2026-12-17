@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { AIQuotaError, AIUnavailableError, isAIQuotaError, withFallback } from "./retry";
+import { AIQuotaError, AIUnavailableError, isAIQuotaError, parseJSONWithRetry, withFallback } from "./retry";
 
 /** Shaped like Gemini's error when a free-tier daily quota is used up. */
 function dailyQuotaError() {
@@ -39,4 +39,39 @@ test("busy models (not out of quota) give the ordinary 'busy' error", async () =
   await assert.rejects(withFallback("test", ["busy-a"], busy, { attemptsPerModel: 1 }), (err) => {
     return err instanceof AIUnavailableError && !isAIQuotaError(err);
   });
+});
+
+/** A fake AI call that returns these replies in order, counting the calls. */
+function replies(...texts: string[]) {
+  const call = async () => texts[call.count++];
+  call.count = 0;
+  return call;
+}
+
+test("a valid JSON reply is parsed without asking again", async () => {
+  const call = replies('{"calculations": []}');
+  assert.deepEqual(await parseJSONWithRetry("test", call), { calculations: [] });
+  assert.equal(call.count, 1);
+});
+
+test("a reply that isn't valid JSON is asked for once more", async () => {
+  const call = replies('{"calculations": [{"label": "x" "expression": "1"}]}', '{"calculations": []}');
+  assert.deepEqual(await parseJSONWithRetry("test", call), { calculations: [] });
+  assert.equal(call.count, 2);
+});
+
+test("two invalid JSON replies throw a SyntaxError, with no third try", async () => {
+  const call = replies("not json", "{still not");
+  await assert.rejects(parseJSONWithRetry("test", call), SyntaxError);
+  assert.equal(call.count, 2);
+});
+
+test("an AI error is not retried here (withFallback already did)", async () => {
+  let count = 0;
+  const busy = async (): Promise<string> => {
+    count++;
+    throw new AIUnavailableError(new Error("503"));
+  };
+  await assert.rejects(parseJSONWithRetry("test", busy), AIUnavailableError);
+  assert.equal(count, 1);
 });

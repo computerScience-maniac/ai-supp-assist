@@ -20,6 +20,10 @@ export type EvalQuestion = {
   mustInclude?: string[];
   /** The answer must contain at least one of these (case-insensitive). */
   mustIncludeAnyOf?: string[];
+  /** The answer must contain none of these (case-insensitive). */
+  mustNotInclude?: string[];
+  /** The answer needs arithmetic: it must be computed in code, not by the AI. */
+  calculates?: boolean;
   /** The customer sounds frustrated; the plan must notice it. */
   frustrated?: boolean;
 };
@@ -56,6 +60,60 @@ const COMPLETE_ANSWERS: EvalQuestion[] = [
   { question: "Do you offer phone support?", cites: ["faq.md"], mustInclude: ["chat"], mustIncludeAnyOf: ["screenshot", "links", "logs", "faster"] },
   { question: "How do I restore a backup?", cites: ["faq.md"], mustInclude: ["files", "database"] },
   { question: "What's the difference between the Business and Pro plans?", cites: ["pricing.md"], mustInclude: ["dedicated ip"], mustIncludeAnyOf: ["$3", "3.00"] },
+  // Same rule, another pair: Pro includes a dedicated IP, Starter can add one.
+  { question: "What's the difference between the Starter and Pro plans?", cites: ["pricing.md"], mustInclude: ["dedicated ip"], mustIncludeAnyOf: ["$3", "3.00"] },
+];
+
+/**
+ * Questions that need arithmetic. The numbers are computed in code
+ * (lib/calculator.ts); the answer must contain the exact results.
+ */
+const CALCULATIONS: EvalQuestion[] = [
+  {
+    // (16.99 - 3.99) * 12
+    question: "How much more does the Pro plan cost than the Starter plan per year with monthly billing?",
+    calculates: true,
+    cites: ["pricing.md"],
+    mustInclude: ["156.00"],
+  },
+  {
+    // 16.99 * 12 - 163.08, or (16.99 - 13.59) * 12
+    question: "How much do I save per year if I pay yearly for the Pro plan instead of monthly?",
+    calculates: true,
+    cites: ["pricing.md"],
+    mustInclude: ["40.80"],
+  },
+  {
+    // 86.28 * 2
+    question: "What's the total for 2 years of the Business plan on yearly billing?",
+    calculates: true,
+    cites: ["pricing.md"],
+    mustInclude: ["172.56"],
+  },
+  {
+    // (16.99 - 8.99) / 8.99 * 100 = 88.9877...
+    question: "In percent, how much more expensive is the Pro plan than the Business plan per month?",
+    calculates: true,
+    cites: ["pricing.md"],
+    mustInclude: ["88.99"],
+  },
+  {
+    // (3.99 + 2.00) * 12
+    question: "What does the Starter plan with the 90-day backup add-on cost per year on monthly billing?",
+    calculates: true,
+    cites: ["pricing.md"],
+    mustInclude: ["71.88"],
+  },
+  {
+    // There is no Basic plan: say so, list the real plans, then the figure for Starter:
+    // (16.99 - 3.99) * 12 = 156.00 on monthly billing, 163.08 - 38.28 = 124.80 on yearly billing.
+    question: "How much more does the Pro plan cost than the Basic plan per year?",
+    calculates: true,
+    cites: ["pricing.md"],
+    mustInclude: ["basic", "starter", "business", "if you meant"],
+    mustIncludeAnyOf: ["156.00", "124.80"],
+    mustNotInclude: ["basic plan costs", "basic plan is $"],
+  },
 ];
 
 const TYPOS: EvalQuestion[] = [
@@ -205,6 +263,7 @@ const LONG_CONVERSATION: EvalQuestion[] = [
 export const EVAL_GROUPS: EvalGroup[] = [
   { label: "ANSWERABLE", questions: ANSWERABLE },
   { label: "COMPLETE ANSWERS (conditions and details kept)", questions: COMPLETE_ANSWERS },
+  { label: "CALCULATIONS (computed in code, exact)", questions: CALCULATIONS },
   { label: "TYPOS", questions: TYPOS },
   { label: "MULTI-PART", questions: MULTI_PART },
   { label: "FALSE PREMISE", questions: FALSE_PREMISE },
