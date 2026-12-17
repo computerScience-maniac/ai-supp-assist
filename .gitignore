@@ -37,6 +37,9 @@ yarn-error.log*
 # vercel
 .vercel
 
+# created by `next dev` for AI coding agents (disabled with agentRules: false)
+AGENTS.md
+
 # typescript
 *.tsbuildinfo
 next-env.d.ts
