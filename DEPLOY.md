@@ -2,7 +2,7 @@
 
 The live demo runs on Vercel (the Next.js app) and Supabase (database and search).
 This takes about 15 minutes. You need accounts on GitHub, Vercel and Supabase, and
-the four values from your `.env.local`.
+the five values from your `.env.local`.
 
 ## 1. Update the database (Supabase)
 
@@ -31,7 +31,7 @@ It is safe to run again on the database you already use.
 2. Find the repository in the list and click **Import**. If it isn't listed, click
    **Adjust GitHub App Permissions** and give Vercel access to it.
 3. Leave Framework Preset (**Next.js**), Root Directory and build settings as they are.
-4. Open **Environment Variables** and add these four, with the values from your `.env.local`:
+4. Open **Environment Variables** and add these five, with the values from your `.env.local`:
 
    | Name | Value |
    |------|-------|
@@ -39,6 +39,7 @@ It is safe to run again on the database you already use.
    | `SUPABASE_URL` | `https://<project>.supabase.co` |
    | `SUPABASE_SERVICE_ROLE_KEY` | the service-role (secret) key |
    | `UPLOAD_PASSWORD` | the upload password |
+   | `CRON_SECRET` | the keep-awake secret (a long random string) |
 
    In `.env.local`, a `$` in the password is written as `\$`. In Vercel, type it as a plain `$`.
 5. Click **Deploy** and wait for "Congratulations" (about 1 to 2 minutes).
@@ -67,6 +68,18 @@ Open the `….vercel.app` address Vercel gives you, then:
 - In Vercel: your project → **Logs** shows server errors, if any.
 
 From now on, every `git push` to `main` deploys automatically.
+
+## 6. Keep the database awake
+
+Supabase pauses a free project after a week without activity. A Vercel cron job (in `vercel.json`)
+calls `/api/keep-awake` once a day at 06:00 UTC; it runs one tiny database query and never calls Gemini.
+Vercel sends `CRON_SECRET` with the request, and the route refuses every other caller.
+
+- Cron jobs run only on the production deployment. On the Hobby plan they run once a day, at some
+  time within the scheduled hour.
+- Check it: your project → **Settings → Cron Jobs** lists `/api/keep-awake`. **Run** starts it now;
+  its result appears in **Logs** (filter by `/api/keep-awake`, status 200).
+- Opening `/api/keep-awake` in a browser should say "Not authorized." (401): only Vercel may call it.
 
 ## Limits and costs
 
