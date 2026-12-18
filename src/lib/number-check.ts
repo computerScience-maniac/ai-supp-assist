@@ -9,8 +9,10 @@
  * ("three plans") in an answer are not checked; in the sources they count as
  * their value, so "3 plans" is accepted when a passage says "three plans".
  *
- * For now this only reports (log-only); nothing is blocked or regenerated.
- * The chat calls it through runNumberCheck, so it can never break an answer.
+ * An answer that fails the check is written again once, told which numbers
+ * were not found; if it fails again, the customer gets SUPPORT_FALLBACK
+ * instead (see numberCheckAction). The chat calls the check through
+ * runNumberCheck, so an error in it can never break an answer.
  */
 
 export type FoundNumber = {
@@ -131,21 +133,55 @@ export function checkNumbers(answer: string, sources: string[]): NumberCheck {
 
 /**
  * Runs the check and hands the result to `report`, catching any error from
- * either: a bug in the check must never break or hold up an answer. Synchronous,
- * and called after the answer has been fully sent.
+ * either: a bug in the check must never break or hold up an answer. Returns
+ * the check, or null if the check itself failed (the answer is then sent as
+ * it is). Synchronous.
  */
 export function runNumberCheck(
   answer: string,
   sources: string[],
   report: (check: NumberCheck) => void,
   check: (answer: string, sources: string[]) => NumberCheck = checkNumbers,
-): void {
+): NumberCheck | null {
+  let result: NumberCheck;
   try {
-    report(check(answer, sources));
+    result = check(answer, sources);
   } catch (err) {
     // Only the error: no answer text in the logs.
     console.error(`[number-check] the check failed and was skipped: ${err instanceof Error ? err.message : String(err)}`);
+    return null;
   }
+  try {
+    report(result);
+  } catch (err) {
+    console.error(`[number-check] reporting the check failed: ${err instanceof Error ? err.message : String(err)}`);
+  }
+  return result;
+}
+
+/** How many times an answer is written in all: the first try and one regeneration. */
+export const MAX_ANSWER_ATTEMPTS = 2;
+
+/**
+ * What to do with an answer after its number check (attempt counts from 1):
+ * send it, write it again, or send the support fallback instead. A check that
+ * failed to run (null) never holds an answer back.
+ */
+export function numberCheckAction(check: NumberCheck | null, attempt: number): "send" | "regenerate" | "fallback" {
+  if (!check || check.unverified.length === 0) return "send";
+  return attempt < MAX_ANSWER_ATTEMPTS ? "regenerate" : "fallback";
+}
+
+/**
+ * Added to the system prompt when an answer is written again: which numbers
+ * were not found (the numbers only, never the answer's words).
+ */
+export function regenerationNote({ unverified }: NumberCheck): string {
+  const numbers = [...new Set(unverified.map((n) => n.text))].join(", ");
+  return (
+    `\nImportant: a first draft of this answer used numbers that are written neither in the passages nor under "Calculated results": ${numbers}. ` +
+    `Write the answer again using only numbers written there. Where a total, difference or saving is not listed, give the amounts it would come from instead of working it out.\n`
+  );
 }
 
 /**
@@ -153,7 +189,8 @@ export function runNumberCheck(
  * words of the answer around them, since an answer can repeat what the
  * customer wrote. (The evals show those words; they use their own report.)
  */
-export function describeUnverified({ unverified, checked }: NumberCheck): string | null {
+export function describeUnverified({ unverified, checked }: NumberCheck, attempt = 1): string | null {
   if (unverified.length === 0) return null;
-  return `[number-check] ${unverified.length} of ${checked} numbers not found in the sources: ${unverified.map((n) => n.text).join(", ")}`;
+  const action = numberCheckAction({ unverified, checked }, attempt) === "regenerate" ? "writing the answer again" : "sending the support fallback";
+  return `[number-check] ${unverified.length} of ${checked} numbers not found in the sources: ${unverified.map((n) => n.text).join(", ")} (attempt ${attempt}: ${action})`;
 }

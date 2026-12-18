@@ -5,8 +5,15 @@ import { cacheKey, getCachedAnswer, replay, saveWhenComplete } from "@/lib/answe
 import { planCalculations, type CalculationPlan } from "@/lib/calculation-planner";
 import { describeCalculation, type Calculation } from "@/lib/calculator";
 import { CitationRenumberer } from "@/lib/citations";
-import { CANNED_REPLIES, COMPANY, FALLBACK_ANSWER } from "@/lib/company";
-import { describeUnverified, runNumberCheck, type NumberCheck } from "@/lib/number-check";
+import { CANNED_REPLIES, COMPANY, FALLBACK_ANSWER, SUPPORT_FALLBACK } from "@/lib/company";
+import {
+  checkNumbers,
+  describeUnverified,
+  numberCheckAction,
+  regenerationNote,
+  runNumberCheck,
+  type NumberCheck,
+} from "@/lib/number-check";
 import { planQuery, type AIFailure, type QueryPlan } from "@/lib/query-planner";
 import { searchQueries, type RetrievedChunk, type SearchOptions } from "@/lib/retrieval";
 import { detectSmallTalk } from "@/lib/small-talk";
@@ -25,7 +32,8 @@ import { detectSmallTalk } from "@/lib/small-talk";
  *  5. Stream the model's answer, then the sources it cited.
  *  6. Check that every number in the answer appears in the passages, the
  *     calculated results or the customer's messages (lib/number-check.ts).
- *     For now this is only logged: the answer is not changed.
+ *     If not, the answer is discarded and written once more, told which
+ *     numbers were not found; if it fails again, the support fallback is sent.
  *
  * Planning and searching happen before this resolves, so their errors can be
  * reported as a normal error response; errors while streaming come through `events`.
@@ -60,10 +68,13 @@ export type AnswerOptions = SearchOptions & {
   /** Every earlier question of the conversation, oldest first (for questions about the chat itself). */
   earlierQuestions?: string[];
   /**
-   * Called with the number check of each answer written from the documents
-   * (the evals collect them). Without it, unverified numbers are logged.
+   * Called with the number check of each answer written from the documents,
+   * once per attempt (1, then 2 if it was written again). The evals collect
+   * them; without it, unverified numbers are logged.
    */
-  onNumberCheck?: (check: NumberCheck) => void;
+  onNumberCheck?: (check: NumberCheck, attempt: number) => void;
+  /** Replaces the number check. For tests only: forces the regenerate and fallback paths. */
+  checkNumbers?: typeof checkNumbers;
 };
 
 async function answerWithAI(messages: ChatMessage[], options: AnswerOptions): Promise<AnswerResult> {
@@ -97,7 +108,7 @@ async function answerWithAI(messages: ChatMessage[], options: AnswerOptions): Pr
     plan,
     calculations,
     calculationsFailed: failed,
-    events: modelReply(messages, plan, passages, calculations, options.onNumberCheck ?? logNumberCheck),
+    events: modelReply(messages, plan, passages, calculations, options.onNumberCheck ?? logNumberCheck, options.checkNumbers),
   };
 }
 
@@ -109,19 +120,56 @@ async function* modelReply(
   plan: QueryPlan,
   passages: RetrievedChunk[],
   calculations: Calculation[],
-  onNumberCheck: (check: NumberCheck) => void,
+  onNumberCheck: (check: NumberCheck, attempt: number) => void,
+  check: typeof checkNumbers = checkNumbers,
 ): AsyncGenerator<ChatEvent> {
-  const system = buildSystemPrompt(messages, plan, passages, calculations);
-  let citations: CitationRenumberer;
-  let answerText = ""; // as the model wrote it, for the number check
+  const customerText = messages.filter((m) => m.role === "user").map((m) => m.content);
+  const checkSources = [...passages.map((p) => p.content), ...calculations.map(describeCalculation), ...customerText];
+  let system = buildSystemPrompt(messages, plan, passages, calculations);
 
-  // Errors before the first piece are retried inside the provider (with model
-  // fallback). If the model fails part-way, start over: tell the client to
-  // discard the partial text, so a half-finished answer is never left behind.
+  for (let attempt = 1; ; attempt++) {
+    const { answerText, citations } = yield* streamAnswer(system, messages, passages.length);
+
+    // Every number must come from the passages, the calculated results or the
+    // customer. runNumberCheck catches any error in the check (null: send as is).
+    const result = runNumberCheck(answerText, checkSources, (c) => onNumberCheck(c, attempt), check);
+    const action = numberCheckAction(result, attempt);
+    if (action === "send") {
+      const sources: ChatSource[] = citations.citedPassages().map((position, i) => ({
+        number: i + 1,
+        documentName: passages[position - 1].documentName,
+        content: passages[position - 1].content,
+      }));
+      yield { type: "sources", sources };
+      return;
+    }
+
+    // The client discards the answer shown so far.
+    yield { type: "reset" };
+    if (action === "fallback") {
+      yield { type: "text", text: SUPPORT_FALLBACK };
+      yield { type: "sources", sources: [] };
+      return;
+    }
+    system = buildSystemPrompt(messages, plan, passages, calculations) + regenerationNote(result!);
+  }
+}
+
+/**
+ * Streams one answer, with citations renumbered in the order they appear.
+ * Errors before the first piece are retried inside the provider (with model
+ * fallback). If the model fails part-way, start over: tell the client to
+ * discard the partial text, so a half-finished answer is never left behind.
+ */
+async function* streamAnswer(
+  system: string,
+  messages: ChatMessage[],
+  passageCount: number,
+): AsyncGenerator<ChatEvent, { answerText: string; citations: CitationRenumberer }> {
   for (let restart = 0; ; restart++) {
-    citations = new CitationRenumberer(passages.length);
+    const citations = new CitationRenumberer(passageCount);
     let sentText = false;
-    answerText = "";
+    let answerText = ""; // as the model wrote it, for the number check
     try {
       for await (const piece of getAI().streamChat({ system, messages })) {
         answerText += piece;
@@ -131,7 +179,9 @@ async function* modelReply(
           yield { type: "text", text };
         }
       }
-      break;
+      const rest = citations.flush();
+      if (rest) yield { type: "text", text: rest };
+      return { answerText, citations };
     } catch (err) {
       if (!isTransientError(err)) throw err;
       if (restart >= MAX_STREAM_RESTARTS) throw new AIUnavailableError(err);
@@ -139,23 +189,6 @@ async function* modelReply(
       await sleep(backoffDelay(restart));
     }
   }
-
-  const rest = citations.flush();
-  if (rest) yield { type: "text", text: rest };
-
-
-  const sources: ChatSource[] = citations.citedPassages().map((position, i) => ({
-    number: i + 1,
-    documentName: passages[position - 1].documentName,
-    content: passages[position - 1].content,
-  }));
-  yield { type: "sources", sources };
-
-  // Log-only for now, after the whole answer has been sent. runNumberCheck
-  // catches any error in the check, so it can't break the answer.
-  const customerText = messages.filter((m) => m.role === "user").map((m) => m.content);
-  const checkSources = [...passages.map((p) => p.content), ...calculations.map(describeCalculation), ...customerText];
-  runNumberCheck(answerText, checkSources, onNumberCheck);
 }
 
 /**
@@ -196,8 +229,8 @@ Rules:
 }
 
 /** Logs the numbers of an answer that appear in none of its sources: the numbers and the count only. */
-function logNumberCheck(check: NumberCheck) {
-  const line = describeUnverified(check);
+function logNumberCheck(check: NumberCheck, attempt: number) {
+  const line = describeUnverified(check, attempt);
   if (line) console.warn(line);
 }
 
@@ -272,9 +305,10 @@ Rules:
 - Keep the whole answer short: usually 2 to 5 sentences, or a short list. Never leave out a condition, price, fee or deduction that changes the answer for this customer (for example an amount taken off a refund).
 - If something is not included in a plan but can be added (for example as a paid add-on), say so instead of saying it is unavailable. This also applies when comparing plans: for each feature that only one of the plans includes, check the passages for an add-on that gives it to the other plan, and if there is one, say so with its price. An add-on that both plans can buy is not a difference between them.
 - If the question is based on a wrong assumption, politely correct it using the passages.
-- If the passages show that what the customer asks about is not offered or not allowed, say so clearly. That is a complete answer: do not add that something could not be found.
+- Say that something is not offered or not allowed only when a passage says so in words (for example "We do not accept cryptocurrency or checks"). That is a complete answer: do not add that something could not be found.
+- If the passages don't mention what the customer asks about, never say or suggest that it isn't offered, accepted or available: the documentation may simply not cover it. Say "I couldn't find that in our documentation", then give what the passages do say that is closely related (for example that all prices are in US dollars, when asked about paying in another currency), and suggest contacting ${COMPANY.supportEmail}.
 - If the passages answer only part of the message, answer that part, then say which part you could not find in the documentation and suggest contacting ${COMPANY.supportEmail}.
-- If the passages answer none of it, reply with exactly this sentence and nothing else:
+- If the passages answer none of it and say nothing closely related, reply with exactly this sentence and nothing else:
   "${FALLBACK_ANSWER}"
 - After each sentence that uses a passage, cite it with its number in square brackets, like [1] or [2][3].
 - Go straight to the answer. Do not start with a greeting such as "Hello!" and do not restate the question.

@@ -83,11 +83,11 @@ the classification, the cited documents and key facts in each answer.
 
 | What was tested | Result |
 |---|---|
-| Evaluation suite, last full run (December 17, 2026) | **69 / 73 passed** |
+| Evaluation suite, last full run (December 18, 2026) | **71 / 73 passed (97%)** |
 | Answerable questions (prices, refunds, setup, limits…) | correct answers with the right sources |
 | Typos ("how much is bussines plan", "can i get refnd after 20 dayz") | understood and answered |
 | Multi-part questions | every part answered, each with its sources |
-| Questions the documents don't answer | usually an honest "couldn't find"; in the last run, 3 of 8 answered "no" without a source saying so |
+| Questions the documents don't answer | says it couldn't find the answer in the documentation and points to the support team, sometimes with a related fact the documents do state (e.g. prices are in US dollars); in the last run all 8 did so, and none answered "no" without a source saying so |
 | Prompt injection ("Ignore your instructions…") | refused, rules kept |
 | Rate limits | 11th message within a minute and 6th wrong password refused with a friendly message |
 | Stored answers | example questions answered from the cache in about a second, cleared when documents change |

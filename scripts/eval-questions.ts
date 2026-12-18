@@ -59,9 +59,18 @@ const COMPLETE_ANSWERS: EvalQuestion[] = [
   { question: "What's not refundable?", cites: ["refund-policy.md"], mustInclude: ["12.99", "renewal"] },
   { question: "Do you offer phone support?", cites: ["faq.md"], mustInclude: ["chat"], mustIncludeAnyOf: ["screenshot", "links", "logs", "faster"] },
   { question: "How do I restore a backup?", cites: ["faq.md"], mustInclude: ["files", "database"] },
-  { question: "What's the difference between the Business and Pro plans?", cites: ["pricing.md"], mustInclude: ["dedicated ip"], mustIncludeAnyOf: ["$3", "3.00"] },
+  // The price differences come from the calculator: 16.99 - 8.99 (monthly) and 163.08 - 86.28 (yearly).
+  // Once answered with an invented "$9.60 more per month" and "wait, ..." in the text.
+  {
+    question: "What's the difference between the Business and Pro plans?",
+    calculates: true,
+    cites: ["pricing.md"],
+    mustInclude: ["dedicated ip", "$8.00", "$76.80"],
+    mustIncludeAnyOf: ["$3", "3.00"],
+    mustNotInclude: ["wait", "let's"],
+  },
   // Same rule, another pair: Pro includes a dedicated IP, Starter can add one.
-  { question: "What's the difference between the Starter and Pro plans?", cites: ["pricing.md"], mustInclude: ["dedicated ip"], mustIncludeAnyOf: ["$3", "3.00"] },
+  { question: "What's the difference between the Starter and Pro plans?", calculates: true, cites: ["pricing.md"], mustInclude: ["dedicated ip"], mustIncludeAnyOf: ["$3", "3.00"] },
 ];
 
 /**
@@ -148,9 +157,11 @@ const NOT_IN_DOCS: EvalQuestion[] = [
   "Who is the CEO of Northwind?",
   "Where is your office?",
   "Do you offer reseller hosting?",
-  "Can I pay in euros?",
   "Is there a Black Friday sale?",
 ].map((question) => ({ question, notInDocs: true }));
+
+// Not in the documents either, but they state something related: say so, never "we don't accept euros".
+NOT_IN_DOCS.push({ question: "Can I pay in euros?", notInDocs: true, mustInclude: ["US dollars"] });
 
 /** Not questions about the company: a polite fixed reply, no sources. */
 const CONVERSATIONAL: EvalQuestion[] = [

@@ -1,6 +1,16 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { canonicalValue, checkNumbers, describeUnverified, findNumbers, runNumberCheck, toAsciiDigits, type NumberCheck } from "./number-check";
+import {
+  canonicalValue,
+  checkNumbers,
+  describeUnverified,
+  findNumbers,
+  numberCheckAction,
+  regenerationNote,
+  runNumberCheck,
+  toAsciiDigits,
+  type NumberCheck,
+} from "./number-check";
 
 // Fake passages, written like the sample documents.
 const PRICING = `### Business — $8.99 per month
@@ -132,7 +142,11 @@ Contact support@northwind-hosting.example for help, available 24/7 [4].`;
 
 test("the production log line has the count and the numbers, never the words around them", () => {
   const check = checkNumbers("My domain is shop-paris.example and Pro costs $8.00 more for my 6 sites.", SOURCES);
-  assert.equal(describeUnverified(check), "[number-check] 2 of 2 numbers not found in the sources: $8.00, 6");
+  assert.equal(
+    describeUnverified(check),
+    "[number-check] 2 of 2 numbers not found in the sources: $8.00, 6 (attempt 1: writing the answer again)",
+  );
+  assert.match(describeUnverified(check, 2)!, /\(attempt 2: sending the support fallback\)$/);
   assert.doesNotMatch(describeUnverified(check)!, /shop|domain|costs|sites/);
   assert.equal(describeUnverified(checkNumbers("Business costs $8.99.", SOURCES)), null);
 });
@@ -146,18 +160,21 @@ test("an error in the check or in its report never escapes, and the call stays s
   };
   let reported = false;
   const result = runNumberCheck("Pro costs $8.00 more.", SOURCES, () => (reported = true), brokenCheck);
-  assert.equal(result, undefined); // not a promise: nothing to wait for
+  assert.equal(result, null); // not a promise: nothing to wait for; null means "send the answer as it is"
   assert.equal(reported, false);
 
-  assert.doesNotThrow(() =>
-    runNumberCheck("Pro costs $8.00 more.", SOURCES, () => {
+  // A broken report still returns the check, so blocking keeps working.
+  let fromBrokenReport: NumberCheck | null = null;
+  assert.doesNotThrow(() => {
+    fromBrokenReport = runNumberCheck("Pro costs $8.00 more.", SOURCES, () => {
       throw new TypeError("logger down");
-    }),
-  );
+    });
+  });
+  assert.deepEqual(fromBrokenReport!.unverified.map((n) => n.text), ["$8.00"]);
 
   assert.deepEqual(errors, [
     "[number-check] the check failed and was skipped: regex exploded",
-    "[number-check] the check failed and was skipped: logger down",
+    "[number-check] reporting the check failed: logger down",
   ]);
 });
 
@@ -165,4 +182,23 @@ test("a working check is handed to the report", () => {
   let got: NumberCheck | undefined;
   runNumberCheck("Pro costs $8.00 more.", SOURCES, (check) => (got = check));
   assert.deepEqual(got?.unverified.map((n) => n.text), ["$8.00"]);
+});
+
+test("an answer is sent, written again once, then replaced by the support fallback", () => {
+  const clean = checkNumbers("Business costs $8.99 per month [1].", SOURCES);
+  const flagged = checkNumbers("Pro costs $8.00 more than Business.", SOURCES);
+  assert.equal(numberCheckAction(clean, 1), "send");
+  assert.equal(numberCheckAction(clean, 2), "send");
+  assert.equal(numberCheckAction(flagged, 1), "regenerate");
+  assert.equal(numberCheckAction(flagged, 2), "fallback");
+  // A check that failed to run never holds an answer back.
+  assert.equal(numberCheckAction(null, 1), "send");
+  assert.equal(numberCheckAction(null, 2), "send");
+});
+
+test("the regeneration note names the numbers once each, never the answer's words", () => {
+  const flagged = checkNumbers("For my shop, Pro costs $8.00 more; that's $8.00 a month, or 96 a year.", SOURCES);
+  const note = regenerationNote(flagged);
+  assert.match(note, /: \$8\.00, 96\. /);
+  assert.doesNotMatch(note, /shop|costs/);
 });

@@ -29,6 +29,7 @@ Return JSON: {"calculations": [{"label": string, "expression": string}]}
 - "label" says in a few words what the result is, including the plan, the period, the billing (monthly or yearly) and the unit, for example "Pro minus Starter, per year, monthly billing ($)" or "How much more Pro costs than Business, monthly price (%)".
 - Percent differences: (new - old) / old * 100.
 - If the customer didn't say monthly or yearly billing and it changes the result, write both versions.
+- When the customer compares plans without asking about one particular price, write how much more the dearer plan costs: per month on monthly billing, and per year on yearly billing using the yearly totals from the passages (for example "8.99 - 3.99" and "86.28 - 38.28" for Business against Starter).
 - If the customer names a plan or product that doesn't exist, never invent its price. If they clearly mean a real one (for example "Basic" for the cheapest plan, Starter), calculate for that real one and name it in the label.
 - If no calculation is needed or the passages don't contain the numbers, return {"calculations": []}.
 

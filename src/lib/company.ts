@@ -51,6 +51,14 @@ export const FALLBACK_ANSWER =
   `Please contact our support team at ${COMPANY.supportEmail} and they'll be happy to help.`;
 
 /**
+ * Sent instead of an answer that, even when written again, used numbers found
+ * in none of its sources (lib/number-check.ts): no answer beats a wrong price.
+ */
+export const SUPPORT_FALLBACK =
+  `I'm sorry, I couldn't put together a reliable answer to that from ${COMPANY.name}'s documentation. ` +
+  `Please contact our support team at ${COMPANY.supportEmail} and they'll be happy to help.`;
+
+/**
  * Fixed replies for messages that aren't questions about the company.
  * Fixed text means these can never contain invented facts.
  */
