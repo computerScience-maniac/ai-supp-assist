@@ -231,11 +231,33 @@ export default function Home() {
           A plain <a>, not <Link>: a normal page load between the landing page and the
           full-page chat keeps the browser's Back and Forward buttons simple and reliable.
         */}
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-x-6 gap-y-2 px-4 pt-8 pb-24 text-sm text-zinc-500 sm:px-6 sm:pb-8">
-          <span>© 2026 {COMPANY.name}, a fictional company for demo purposes.</span>
-          <a href="/chat" className="underline-offset-4 hover:text-zinc-900 hover:underline">
-            Full-page support chat
-          </a>
+        <div className="mx-auto max-w-6xl px-4 pt-8 pb-24 text-sm text-zinc-500 sm:px-6 sm:pb-8">
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+            <span>© 2026 {COMPANY.name}, a fictional company for demo purposes.</span>
+            <a href="/chat" className="underline-offset-4 hover:text-zinc-900 hover:underline">
+              Full-page support chat
+            </a>
+          </div>
+          <p className="mt-3 text-xs text-zinc-400">
+            Demo built by Omar Mounsif ·{" "}
+            <a
+              href="https://omar-mounsif.vercel.app"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline-offset-4 hover:text-zinc-700 hover:underline"
+            >
+              Portfolio
+            </a>{" "}
+            ·{" "}
+            <a
+              href="https://github.com/computerScience-maniac/ai-supp-assist"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline-offset-4 hover:text-zinc-700 hover:underline"
+            >
+              Code
+            </a>
+          </p>
         </div>
       </footer>
 
