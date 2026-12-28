@@ -72,13 +72,16 @@ From now on, every `git push` to `main` deploys automatically.
 ## 6. Keep the database awake
 
 Supabase pauses a free project after a week without activity. A Vercel cron job (in `vercel.json`)
-calls `/api/keep-awake` once a day at 06:00 UTC; it runs one tiny database query and never calls Gemini.
+calls `/api/keep-awake` once a day at 06:00 UTC; it runs a few small database queries (three reads, one write) and never calls Gemini.
 Vercel sends `CRON_SECRET` with the request, and the route refuses every other caller.
 
 - Cron jobs run only on the production deployment. On the Hobby plan they run once a day, at some
   time within the scheduled hour.
 - Check it: your project → **Settings → Cron Jobs** lists `/api/keep-awake`. **Run** starts it now;
   its result appears in **Logs** (filter by `/api/keep-awake`, status 200).
+- Vercel keeps logs only for a short time, so each run also counts itself in the database. In the Supabase
+  SQL Editor: `select * from rate_limits where key = 'keep-awake' order by window_start desc;` shows one row
+  per day the job ran (rows older than two days are cleaned up now and then).
 - Opening `/api/keep-awake` in a browser should say "Not authorized." (401): only Vercel may call it.
 
 ## Limits and costs

@@ -5,7 +5,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
  * app/api/keep-awake/route.ts).
  *
  * Supabase pauses free projects after a week without activity. Once a day,
- * Vercel calls the route, which runs one tiny database query. It never calls
+ * Vercel calls the route, which runs a few small database queries. It never calls
  * the AI provider, so it costs no AI quota.
  *
  * Vercel sends "Authorization: Bearer <CRON_SECRET>" with cron requests; any
