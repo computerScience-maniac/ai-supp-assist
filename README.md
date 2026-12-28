@@ -55,8 +55,8 @@ Common messages like "hi", "thanks" and "bye" are recognized without any AI call
 
 **3. Two layers of protection against invented answers.**
 - **Layer 1, the search:** passages must reach a similarity threshold (tuned with the retrieval evaluation).
-  If no passage does, the assistant replies that it couldn't find the answer, **without calling the AI model
-  at all**, so nothing can be made up.
+  If no passage does, the assistant replies that it couldn't find the answer, **without asking the AI model
+  to write an answer**, so nothing can be made up. (Only the query planner and the embedding call have run by then.)
 - **Layer 2, the answer:** the model gets only the numbered passages and strict rules: use only facts stated
   in them, cite a passage after every sentence, never guess prices or policies, and use a fixed "couldn't find"
   sentence when the passages don't answer the question. The passages and the customer's message are treated as
@@ -122,7 +122,7 @@ You need Node.js 20+, a free [Supabase](https://supabase.com) project and a free
 git clone https://github.com/computerScience-maniac/ai-supp-assist.git
 cd ai-supp-assist
 npm install
-cp .env.example .env.local     # then fill in the four values
+cp .env.example .env.local     # then fill in the five values
 ```
 
 1. In Supabase, open **SQL Editor**, paste `supabase/schema.sql` and run it.
